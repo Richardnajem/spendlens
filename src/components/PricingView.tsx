@@ -413,7 +413,7 @@ export function PricingView({
 
       <Card
         title="Categories"
-        hint={`${pricing.items.length - other.length} of ${pricing.items.length} items carry a category. The rest stay “Other/Misc” unless a keyword matches — a suggestion is offered, not applied.`}
+        hint={`${pricing.items.length - other.length} of ${pricing.items.length} items have a specific category · ${other.length} sit in Other/Misc or uncategorised. A keyword only suggests; it is applied when you accept it.`}
         action={
           suggestions.length > 0 ? (
             <button
