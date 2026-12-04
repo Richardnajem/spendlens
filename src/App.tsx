@@ -58,12 +58,29 @@ function currentMonth(): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 }
 
+const UI_KEY = 'spendlens:ui';
+
+/** The tab and month the app was left on, so a reload does not throw you back to the start. */
+function loadUi(): { view: View; month: MonthFilter } {
+  try {
+    const raw = localStorage.getItem(UI_KEY);
+    if (!raw) return { view: 'overview', month: 'all' };
+    const parsed = JSON.parse(raw) as { view?: string; month?: string };
+    const view = NAV.some((item) => item.id === parsed.view) ? (parsed.view as View) : 'overview';
+    const month: MonthFilter =
+      parsed.month === 'all' || /^\d{4}-\d{2}$/.test(parsed.month ?? '') ? (parsed.month as MonthFilter) : 'all';
+    return { view, month };
+  } catch {
+    return { view: 'overview', month: 'all' };
+  }
+}
+
 export default function App() {
   const spend = useSpend();
   const { ledger, settings, overrides, rules, source, fetchedAt, phase, syncing } = spend;
 
-  const [view, setView] = useState<View>('overview');
-  const [month, setMonth] = useState<MonthFilter>('all');
+  const [view, setView] = useState<View>(() => loadUi().view);
+  const [month, setMonth] = useState<MonthFilter>(() => loadUi().month);
   const [query, setQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<CategoryId | 'all'>('all');
   const [merchantFilter, setMerchantFilter] = useState<string | null>(null);
@@ -86,10 +103,53 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [view]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(UI_KEY, JSON.stringify({ view, month }));
+    } catch {
+      /* a full quota must not break navigation */
+    }
+  }, [view, month]);
+
+  // 1–6 switch tabs, / jumps to the search box. Nothing fires while you are typing.
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'SELECT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (event.key === '/') {
+        event.preventDefault();
+        setView('activity');
+        window.setTimeout(() => document.getElementById('activity-search')?.focus(), 60);
+        return;
+      }
+      const index = Number(event.key) - 1;
+      if (Number.isInteger(index) && index >= 0 && index < NAV.length) {
+        event.preventDefault();
+        setView(NAV[index].id);
+      }
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   const analysis = useMemo(
     () => analyse(ledger.transactions, overrides, month, settings.currency, rules),
     [ledger.transactions, overrides, month, settings.currency, rules],
   );
+
+  // A remembered month that no longer has rows would show an empty screen; fall back to All time.
+  useEffect(() => {
+    if (month !== 'all' && !analysis.months.some((row) => row.month === month)) setMonth('all');
+  }, [analysis.months, month]);
 
   const budgetMonth = month === 'all' ? currentMonth() : month;
   const budgetView = useMemo(
@@ -194,7 +254,7 @@ export default function App() {
           </div>
 
           <nav className="flex flex-col gap-1">
-            {NAV.map((item) => {
+            {NAV.map((item, index) => {
               const Icon = item.icon;
               return (
                 <button
@@ -203,6 +263,7 @@ export default function App() {
                   onClick={() => setView(item.id)}
                   className={`rail-item ${view === item.id ? 'rail-item-active' : ''}`}
                   aria-current={view === item.id ? 'page' : undefined}
+                  title={`${item.label} (${index + 1})`}
                 >
                   <Icon size={17} strokeWidth={1.8} />
                   {item.label}
@@ -357,6 +418,7 @@ export default function App() {
                 analysis={analysis}
                 budget={budget}
                 currency={settings.currency}
+                monthlyIncome={settings.monthlyIncome}
                 monthLabelText={monthText}
                 budgetMonthLabel={monthLabel(budgetMonth)}
                 statementSummary={statementSummary}
@@ -374,6 +436,7 @@ export default function App() {
                 rules={rules}
                 currency={settings.currency}
                 activeMonth={month}
+                subscriptions={subscriptions}
                 onOpenMonth={(picked) => {
                   setMonth(picked);
                   setView('overview');
@@ -438,7 +501,7 @@ export default function App() {
       </div>
 
       <nav className="bottom-bar" aria-label="Sections">
-        {NAV.map((item) => {
+        {NAV.map((item, index) => {
           const Icon = item.icon;
           return (
             <button
@@ -447,6 +510,7 @@ export default function App() {
               onClick={() => setView(item.id)}
               className={`bottom-item ${view === item.id ? 'bottom-item-active' : ''}`}
               aria-current={view === item.id ? 'page' : undefined}
+              title={`${item.label} (${index + 1})`}
             >
               <Icon size={18} strokeWidth={1.8} />
               {item.label}

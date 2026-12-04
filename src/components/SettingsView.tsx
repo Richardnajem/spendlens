@@ -320,6 +320,36 @@ export function SettingsView({
         </div>
       </Card>
 
+      <Card
+        title="Income (optional)"
+        hint="A figure you type in, used only to show what is left after net spend. It is never read from the bank and never changes a total."
+      >
+        <div className="flex flex-wrap items-end gap-2">
+          <div className="min-w-[160px] flex-1">
+            <label className="field-label" htmlFor="monthly-income">
+              Monthly income ({settings.currency})
+            </label>
+            <input
+              id="monthly-income"
+              className="field"
+              type="number"
+              min="0"
+              step="100"
+              inputMode="numeric"
+              value={settings.monthlyIncome > 0 ? settings.monthlyIncome : ''}
+              onChange={(event) => {
+                const amount = Number(event.target.value);
+                updateSettings({ monthlyIncome: Number.isFinite(amount) && amount > 0 ? amount : 0 });
+              }}
+              placeholder="leave blank if you would rather not"
+            />
+          </div>
+          <p className="max-w-[320px] text-[11px] leading-relaxed text-white/35">
+            Shown on the Overview for a single month only; “All time” has no meaningful income figure.
+          </p>
+        </div>
+      </Card>
+
       <Card title="Keyword rules" hint="Your rules are checked before the built-in list. A rule matches any merchant key containing the text.">
         <div className="flex flex-wrap items-end gap-2">
           <div className="min-w-[160px] flex-1">

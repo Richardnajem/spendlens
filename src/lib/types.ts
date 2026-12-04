@@ -84,6 +84,8 @@ export interface Settings extends SheetConfig {
   proxyToken: string;
   /** Optional read-only GitHub token, used only by the update check. */
   updateToken: string;
+  /** Optional monthly income the user types in; never derived from the data. 0 = not set. */
+  monthlyIncome: number;
 }
 
 /** A row parsed from pasted bank alert text, before it is added. */

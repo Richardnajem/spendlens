@@ -51,7 +51,8 @@ Sheet rows outside coverage are counted normally. Nothing is counted twice.
 | Settings / overrides / aliases / rules / captures persistence, profile file | `src/lib/storage.ts` |
 | Log surface (localStorage, newest 200) | `src/lib/logger.ts` → Logs drawer + header badge |
 | Screens | `src/components/Overview.tsx`, `MonthlySheet.tsx`, `Breakdown.tsx`, `Activity.tsx`, `Review.tsx`, `SettingsView.tsx` |
-| Month-by-month sheet (per-month spend/refunds/net, sort, CSV) | `src/components/MonthlySheet.tsx` |
+| Month-by-month sheet (per-month spend/refunds/net, sort, CSV, month detail, next-up charges) | `src/components/MonthlySheet.tsx` |
+| Optional income → "left after net spend" (Settings) | `settings.monthlyIncome` in `src/lib/types.ts`, shown in `src/components/Overview.tsx` |
 | Update check against GitHub releases (never installs) | `src/lib/updates.ts` → Settings ▸ Updates |
 | Windows dev launcher (`dev.bat`, `dev.bat electron`) | `dev.bat` |
 | Paste-a-bank-alert sheet | `src/components/CaptureSheet.tsx` |
@@ -82,6 +83,8 @@ Sheet rows outside coverage are counted normally. Nothing is counted twice.
   category until assigned; the assignment applies to every past and future row.
 - **Repeats are kept.** Two identical statement rows stay two rows and are shown
   in Review — only a person can decide a repeat was an error.
+- **A cadence is not a promise.** "Next up" lists only repeat charges whose expected date is still ahead of the last row; one whose expected date already passed inside the statements is reported as a broken cadence, never as "overdue".
+- **Income is typed, not inferred.** The optional monthly income is used only to show what is left after net spend, and the card says the figure was entered in Settings.
 - **A missing time is not a time.** The time-of-day split counts only rows with a
   timestamp and says how many do.
 - **Recurring "per month" is a measured pace**, and a window shorter than a month

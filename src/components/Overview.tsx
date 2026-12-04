@@ -13,6 +13,7 @@ interface Props {
   analysis: Analysis;
   budget: BudgetSummary | null;
   currency: string;
+  monthlyIncome: number;
   monthLabelText: string;
   budgetMonthLabel: string;
   statementSummary: { count: number; first: string | null; last: string | null } | null;
@@ -27,6 +28,7 @@ export function Overview({
   analysis,
   budget,
   currency,
+  monthlyIncome,
   monthLabelText,
   budgetMonthLabel,
   statementSummary,
@@ -248,6 +250,27 @@ export function Overview({
               <p className="tnum mt-1 text-[15px] font-semibold text-white/50">{moneyInt(analysis.paymentTotal, currency)}</p>
             </div>
           </div>
+
+          {monthlyIncome > 0 && analysis.month !== 'all' && (
+            <div className="mt-3 border-t border-white/6 pt-2.5">
+              <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                <span className="text-white/45">Income you entered</span>
+                <span className="tnum text-white/70">{moneyInt(monthlyIncome, currency)}</span>
+              </div>
+              <div className="mt-1 flex items-center justify-between gap-2 text-[11.5px]">
+                <span className="text-white/45">Left after net spend</span>
+                <span className={`tnum ${monthlyIncome - analysis.net >= 0 ? 'text-emerald-200/85' : 'text-rose-200/85'}`}>
+                  {monthlyIncome - analysis.net >= 0
+                    ? moneyInt(monthlyIncome - analysis.net, currency)
+                    : `${moneyInt(Math.abs(monthlyIncome - analysis.net), currency)} over`}
+                </span>
+              </div>
+              <p className="mt-1.5 text-[10.5px] leading-relaxed text-white/30">
+                {percent(Math.min(analysis.net / monthlyIncome, 1))} of that income is net spend. The figure is exactly
+                what you typed in Settings — it is not read from the bank.
+              </p>
+            </div>
+          )}
 
           {analysis.refunds.length > 0 && (
             <ul className="mt-3 space-y-1 border-t border-white/6 pt-2">

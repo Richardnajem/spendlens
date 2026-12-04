@@ -11,6 +11,7 @@ export const DEFAULT_SETTINGS: Settings = {
   proxyUrl: '',
   proxyToken: '',
   updateToken: '',
+  monthlyIncome: 0,
 };
 
 const KEY = {
@@ -44,7 +45,12 @@ export function loadSettings(): Settings {
   const stored = readJson<Partial<Settings>>(KEY.settings);
   const merged = { ...DEFAULT_SETTINGS, ...(stored ?? {}) };
   if (!merged.sheetId || !merged.gid) return DEFAULT_SETTINGS;
-  return { ...merged, budgets: merged.budgets ?? {}, updateToken: merged.updateToken ?? '' };
+  return {
+    ...merged,
+    budgets: merged.budgets ?? {},
+    updateToken: merged.updateToken ?? '',
+    monthlyIncome: Number.isFinite(merged.monthlyIncome) ? Number(merged.monthlyIncome) : 0,
+  };
 }
 
 export function saveSettings(settings: Settings): void {

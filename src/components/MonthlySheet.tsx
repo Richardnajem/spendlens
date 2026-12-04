@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
-import { Download, Table2 } from 'lucide-react';
+import { ArrowRight, Download, Table2 } from 'lucide-react';
 import type { CategoryId, Txn } from '../lib/types';
 import type { CustomRule, Overrides } from '../lib/storage';
+import type { Subscription } from '../lib/subscriptions';
 import { categoryOf } from '../lib/parse';
 import { CATEGORY_BY_ID } from '../lib/catalog';
-import { compact, money, moneyInt, monthLabel, percent } from '../lib/format';
+import { compact, dayLabel, money, moneyInt, monthLabel, percent } from '../lib/format';
 import { shiftMonth } from '../lib/analytics';
 import { info as logInfo } from '../lib/logger';
 import { Card, Dot, Empty } from './ui';
@@ -28,6 +29,8 @@ interface MonthRow {
   refundCount: number;
   net: number;
   largest: number;
+  largestMerchant: string | null;
+  busiestDay: { day: string; total: number } | null;
   days: number;
   topId: CategoryId | null;
   topLabel: string;
@@ -35,6 +38,8 @@ interface MonthRow {
   topShare: number;
   previous: number | null;
   delta: number | null;
+  cats: Array<{ id: CategoryId; label: string; color: string; total: number; share: number }>;
+  merchants: Array<{ key: string; name: string; total: number; count: number }>;
 }
 
 function shortMonth(month: string): string {
@@ -45,7 +50,17 @@ function shortMonth(month: string): string {
 function buildRows(transactions: Txn[], overrides: Overrides, rules: CustomRule[]): MonthRow[] {
   const map = new Map<
     string,
-    { spent: number; count: number; refund: number; refundCount: number; largest: number; days: Set<string>; cats: Map<string, number> }
+    {
+      spent: number;
+      count: number;
+      refund: number;
+      refundCount: number;
+      largest: number;
+      largestMerchant: string | null;
+      days: Map<string, number>;
+      cats: Map<string, number>;
+      merchants: Map<string, { name: string; total: number; count: number }>;
+    }
   >();
 
   for (const txn of transactions) {
@@ -57,16 +72,26 @@ function buildRows(transactions: Txn[], overrides: Overrides, rules: CustomRule[
       refund: 0,
       refundCount: 0,
       largest: 0,
-      days: new Set<string>(),
+      largestMerchant: null,
+      days: new Map<string, number>(),
       cats: new Map<string, number>(),
+      merchants: new Map<string, { name: string; total: number; count: number }>(),
     };
+
     if (txn.kind === 'purchase' || txn.kind === 'fee') {
       row.spent += txn.amount;
       row.count += 1;
-      row.days.add(txn.day);
-      row.largest = Math.max(row.largest, txn.amount);
+      row.days.set(txn.day, (row.days.get(txn.day) ?? 0) + txn.amount);
+      if (txn.amount > row.largest) {
+        row.largest = txn.amount;
+        row.largestMerchant = txn.merchant;
+      }
       const category = categoryOf(txn, overrides, rules);
       row.cats.set(category, (row.cats.get(category) ?? 0) + txn.amount);
+      const merchant = row.merchants.get(txn.key) ?? { name: txn.merchant, total: 0, count: 0 };
+      merchant.total += txn.amount;
+      merchant.count += 1;
+      row.merchants.set(txn.key, merchant);
     } else if (txn.kind === 'refund') {
       row.refund += txn.amount;
       row.refundCount += 1;
@@ -77,8 +102,17 @@ function buildRows(transactions: Txn[], overrides: Overrides, rules: CustomRule[
   return [...map.entries()]
     .sort((a, b) => a[0].localeCompare(b[0]))
     .map(([month, value]) => {
-      const top = [...value.cats.entries()].sort((a, b) => b[1] - a[1])[0];
-      const topId = (top?.[0] as CategoryId | undefined) ?? null;
+      const cats = [...value.cats.entries()]
+        .map(([id, total]) => ({
+          id: id as CategoryId,
+          label: CATEGORY_BY_ID[id as CategoryId]?.label ?? 'Needs a category',
+          color: CATEGORY_BY_ID[id as CategoryId]?.color ?? '#64748b',
+          total,
+          share: value.spent > 0 ? total / value.spent : 0,
+        }))
+        .sort((a, b) => b.total - a.total);
+      const top = cats[0];
+      const busiest = [...value.days.entries()].sort((a, b) => b[1] - a[1])[0];
       const previous = map.get(shiftMonth(month, -1))?.spent ?? null;
       return {
         month,
@@ -90,15 +124,43 @@ function buildRows(transactions: Txn[], overrides: Overrides, rules: CustomRule[
         refundCount: value.refundCount,
         net: value.spent - value.refund,
         largest: value.largest,
+        largestMerchant: value.largestMerchant,
+        busiestDay: busiest ? { day: busiest[0], total: busiest[1] } : null,
         days: value.days.size,
-        topId,
-        topLabel: topId ? (CATEGORY_BY_ID[topId]?.label ?? 'Unsorted') : '—',
-        topColor: topId ? (CATEGORY_BY_ID[topId]?.color ?? '#64748b') : '#64748b',
-        topShare: top && value.spent > 0 ? top[1] / value.spent : 0,
+        topId: top?.id ?? null,
+        topLabel: top?.label ?? '—',
+        topColor: top?.color ?? '#64748b',
+        topShare: top?.share ?? 0,
         previous,
         delta: previous && previous > 0 ? (value.spent - previous) / previous : null,
+        cats,
+        merchants: [...value.merchants.entries()]
+          .map(([key, merchant]) => ({ key, ...merchant }))
+          .sort((a, b) => b.total - a.total)
+          .slice(0, 6),
       };
     });
+}
+
+/** Days from today to an expected date. Negative means it is already behind us. */
+function daysAway(day: string): number {
+  const today = new Date();
+  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+  return Math.round((new Date(day + 'T00:00:00').getTime() - start) / 86_400_000);
+}
+
+/**
+ * A date is only "due" when it is still ahead of the last row in the data. If the
+ * expected date has already passed inside the statements and no charge landed,
+ * the cadence is broken — that charge is not shown as upcoming.
+ */
+function dueLabel(day: string, coverageEnd: string): { text: string; tone: 'due' | 'soon' | 'beyond' } {
+  const days = daysAway(day);
+  if (day < coverageEnd) return { text: 'already passed inside the data', tone: 'beyond' };
+  if (days < 0) return { text: `expected ${dayLabel(day)} · beyond the last statement`, tone: 'beyond' };
+  if (days === 0) return { text: 'expected today', tone: 'due' };
+  if (days <= 7) return { text: `in ${days} day${days === 1 ? '' : 's'}`, tone: 'due' };
+  return { text: `in ${days} days`, tone: 'soon' };
 }
 
 export function MonthlySheet({
@@ -107,6 +169,7 @@ export function MonthlySheet({
   rules,
   currency,
   activeMonth,
+  subscriptions,
   onOpenMonth,
 }: {
   transactions: Txn[];
@@ -114,10 +177,16 @@ export function MonthlySheet({
   rules: CustomRule[];
   currency: string;
   activeMonth: string | 'all';
+  subscriptions: Subscription[];
   onOpenMonth: (month: string) => void;
 }) {
   const [sort, setSort] = useState<Sort>('newest');
   const rows = useMemo(() => buildRows(transactions, overrides, rules), [transactions, overrides, rules]);
+
+  const newest = rows[rows.length - 1]?.month ?? null;
+  const [picked, setPicked] = useState<string | null>(null);
+  const detailMonth = picked ?? (activeMonth !== 'all' ? activeMonth : newest);
+  const detail = rows.find((row) => row.month === detailMonth) ?? null;
 
   const view = useMemo(() => {
     const copy = [...rows];
@@ -142,6 +211,22 @@ export function MonthlySheet({
     [rows],
   );
 
+  // Where the data stops: a cadence whose expected date is already inside the
+  // statements and produced no charge is broken, not "overdue".
+  const coverageEnd = useMemo(
+    () => transactions.reduce((max, txn) => (txn.day > max ? txn.day : max), ''),
+    [transactions],
+  );
+  const upcoming = useMemo(
+    () =>
+      subscriptions
+        .filter((subscription) => subscription.nextDue >= coverageEnd)
+        .sort((a, b) => a.nextDue.localeCompare(b.nextDue))
+        .slice(0, 6),
+    [subscriptions, coverageEnd],
+  );
+  const broken = subscriptions.length - upcoming.length;
+  const upcomingCost = upcoming.reduce((sum, subscription) => sum + subscription.monthlyCost, 0);
   const average = totals.months > 0 ? totals.spent / totals.months : 0;
   const peak = rows.reduce<MonthRow | null>((best, row) => (!best || row.spent > best.spent ? row : best), null);
 
@@ -208,7 +293,7 @@ export function MonthlySheet({
               bars={rows.map((row) => ({
                 label: row.shortLabel,
                 value: row.spent,
-                color: row.month === activeMonth ? '#c4b5fd' : undefined,
+                color: row.month === detailMonth ? '#c4b5fd' : undefined,
                 title: `${row.label} · ${money(row.spent, currency)}`,
               }))}
               currency={currency}
@@ -229,9 +314,14 @@ export function MonthlySheet({
 
       <Card
         title="The sheet"
-        hint="One line per month. Tap a month to open it everywhere; the figures follow the same rules as the totals."
+        hint="One line per month. Tap a month for its detail; the figures follow the same rules as the totals."
         action={
-          <select value={sort} onChange={(event) => setSort(event.target.value as Sort)} className="field w-auto px-2 py-1.5 text-[12px]" aria-label="Sort months">
+          <select
+            value={sort}
+            onChange={(event) => setSort(event.target.value as Sort)}
+            className="field w-auto px-2 py-1.5 text-[12px]"
+            aria-label="Sort months"
+          >
             {(Object.keys(SORT_LABEL) as Sort[]).map((option) => (
               <option key={option} value={option}>
                 {SORT_LABEL[option]}
@@ -259,13 +349,13 @@ export function MonthlySheet({
               </thead>
               <tbody>
                 {view.map((row) => {
-                  const active = row.month === activeMonth;
+                  const active = row.month === detailMonth;
                   return (
                     <tr
                       key={row.month}
-                      onClick={() => onOpenMonth(row.month)}
+                      onClick={() => setPicked(row.month)}
                       className={`row-hover cursor-pointer border-t border-white/5 ${active ? 'bg-violet-400/[0.07]' : ''}`}
-                      title={`Open ${row.label} on the overview`}
+                      title={`Show ${row.label} in detail`}
                     >
                       <td className="whitespace-nowrap px-2 py-2.5 text-left">
                         <span className="flex items-center gap-2">
@@ -321,6 +411,139 @@ export function MonthlySheet({
               </tfoot>
             </table>
           </div>
+        )}
+      </Card>
+
+      {detail && (
+        <Card
+          title={`${detail.label} in detail`}
+          hint={`${detail.count} payment${detail.count === 1 ? '' : 's'} · ${detail.days} active day${detail.days === 1 ? '' : 's'} · average ${moneyInt(detail.count ? detail.spent / detail.count : 0, currency)}`}
+          action={
+            <button type="button" className="pill" onClick={() => onOpenMonth(detail.month)}>
+              Open in Overview
+              <ArrowRight size={12} />
+            </button>
+          }
+        >
+          <div className="grid gap-6 lg:grid-cols-2">
+            <section>
+              <h3 className="text-[10px] uppercase tracking-[0.13em] text-white/35">Where it went</h3>
+              {detail.cats.length === 0 ? (
+                <Empty>No counted payments in this month.</Empty>
+              ) : (
+                <ul className="mt-2 space-y-2">
+                  {detail.cats.slice(0, 8).map((category) => (
+                    <li key={category.id}>
+                      <div className="flex items-center justify-between gap-2 text-[12px]">
+                        <span className="flex min-w-0 items-center gap-2">
+                          <Dot color={category.color} />
+                          <span className="truncate text-white/70">{category.label}</span>
+                        </span>
+                        <span className="tnum shrink-0 text-white/80">
+                          {moneyInt(category.total, currency)}
+                          <span className="ml-1.5 text-[10.5px] text-white/30">{percent(category.share)}</span>
+                        </span>
+                      </div>
+                      <div className="meter mt-1.5 h-1">
+                        <span style={{ width: `${Math.max(category.share * 100, 2)}%`, background: category.color }} />
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {detail.cats.length > 8 && (
+                <p className="mt-2 text-[11px] text-white/30">+{detail.cats.length - 8} more categories</p>
+              )}
+            </section>
+
+            <section>
+              <h3 className="text-[10px] uppercase tracking-[0.13em] text-white/35">Biggest merchants</h3>
+              {detail.merchants.length === 0 ? (
+                <Empty>Nothing counted.</Empty>
+              ) : (
+                <ul className="mt-2 divide-y divide-white/5">
+                  {detail.merchants.map((merchant) => (
+                    <li key={merchant.key} className="flex items-center justify-between gap-2 py-2 text-[12px]">
+                      <span className="min-w-0">
+                        <span className="block truncate text-white/75">{merchant.name}</span>
+                        <span className="block text-[10.5px] text-white/30">{merchant.count} payment{merchant.count === 1 ? '' : 's'}</span>
+                      </span>
+                      <span className="tnum shrink-0 text-white/80">{money(merchant.total, currency)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              <dl className="mt-3 grid grid-cols-2 gap-3 border-t border-white/6 pt-3 text-[11.5px]">
+                <div>
+                  <dt className="text-[10px] uppercase tracking-[0.12em] text-white/30">Largest</dt>
+                  <dd className="tnum mt-0.5 text-white/75">
+                    {detail.largest > 0 ? money(detail.largest, currency) : '—'}
+                  </dd>
+                  <dd className="truncate text-[10.5px] text-white/30">{detail.largestMerchant ?? ''}</dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] uppercase tracking-[0.12em] text-white/30">Busiest day</dt>
+                  <dd className="tnum mt-0.5 text-white/75">
+                    {detail.busiestDay ? money(detail.busiestDay.total, currency) : '—'}
+                  </dd>
+                  <dd className="text-[10.5px] text-white/30">
+                    {detail.busiestDay ? `${dayLabel(detail.busiestDay.day)} · ${detail.count} payments in the month` : ''}
+                  </dd>
+                </div>
+              </dl>
+            </section>
+          </div>
+        </Card>
+      )}
+
+      <Card
+        title="Next up"
+        hint="Repeat charges whose expected date is still ahead of the last row — the observed cadence, not a promise."
+        action={
+          <span className="chip">
+            {upcomingCost > 0 ? `${moneyInt(upcomingCost, currency)}/mo` : 'none pending'}
+          </span>
+        }
+      >
+        {upcoming.length === 0 ? (
+          <Empty>
+            No repeat charge is still pending as of the last row ({dayLabel(coverageEnd)}). A cadence that already
+            passed inside the statements is not shown as due.
+          </Empty>
+        ) : (
+          <ul className="divide-y divide-white/5">
+            {upcoming.map((subscription) => {
+              const due = dueLabel(subscription.nextDue, coverageEnd);
+              return (
+                <li key={subscription.key} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5">
+                  <Dot color={subscription.color} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px] text-white/80">{subscription.name}</span>
+                    <span className="block text-[10.5px] text-white/35">
+                      {subscription.cadence} · next ≈ {dayLabel(subscription.nextDue)} · {due.text}
+                    </span>
+                  </span>
+                  <span
+                    className={`chip shrink-0 text-[9.5px] ${
+                      due.tone === 'due'
+                        ? 'border-rose-400/25 bg-rose-400/10 text-rose-200'
+                        : 'border-white/8 text-white/40'
+                    }`}
+                  >
+                    {due.tone === 'due' ? 'due soon' : 'later'}
+                  </span>
+                  <span className="tnum shrink-0 text-[12.5px] text-white/80">{money(subscription.amount, currency)}</span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {broken > 0 && (
+          <p className="mt-2.5 border-t border-white/6 pt-2 text-[10.5px] leading-relaxed text-white/30">
+            {broken} repeat charge{broken === 1 ? '' : 's'} did not reappear on {broken === 1 ? 'its' : 'their'}{' '}
+            expected date inside the statements — left out rather than shown as due.
+          </p>
         )}
       </Card>
 
