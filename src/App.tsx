@@ -1,0 +1,509 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  CalendarRange,
+  Camera,
+  ClipboardList,
+  FileText,
+  LayoutDashboard,
+  PieChart,
+  ReceiptText,
+  RefreshCw,
+  SlidersHorizontal,
+  ScrollText,
+  TriangleAlert,
+} from 'lucide-react';
+import { useSpend } from './lib/useSpend';
+import { analyse, type MonthFilter } from './lib/analytics';
+import { budgetSummary } from './lib/budgets';
+import { findSubscriptions } from './lib/subscriptions';
+import { categoryOf } from './lib/parse';
+import { compact, monthLabel, relativeTime } from './lib/format';
+import { error as logError, errorCount, info as logInfo, subscribeLogs } from './lib/logger';
+import { appendTransactions } from './lib/proxy';
+import type { CategoryId } from './lib/types';
+import { Overview } from './components/Overview';
+import { Breakdown } from './components/Breakdown';
+import { Activity } from './components/Activity';
+import { Review } from './components/Review';
+import { MonthlySheet } from './components/MonthlySheet';
+import { ReportView } from './components/ReportView';
+import { CaptureSheet } from './components/CaptureSheet';
+import { SettingsView } from './components/SettingsView';
+import { CategoryMenu, type MerchantTarget } from './components/CategoryMenu';
+import { LogsDrawer } from './components/LogsDrawer';
+import { Pill } from './components/ui';
+
+const NAV = [
+  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'months', label: 'Months', icon: CalendarRange },
+  { id: 'breakdown', label: 'Breakdown', icon: PieChart },
+  { id: 'activity', label: 'Activity', icon: ReceiptText },
+  { id: 'review', label: 'Review', icon: ClipboardList },
+  { id: 'settings', label: 'Settings', icon: SlidersHorizontal },
+] as const;
+
+type View = (typeof NAV)[number]['id'];
+
+const TITLES: Record<View, string> = {
+  overview: 'Where the money goes',
+  months: 'Month by month',
+  breakdown: 'The breakdown',
+  activity: 'Every payment',
+  review: 'Reconcile & review',
+  settings: 'Settings',
+};
+
+function currentMonth(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
+
+export default function App() {
+  const spend = useSpend();
+  const { ledger, settings, overrides, rules, source, fetchedAt, phase, syncing } = spend;
+
+  const [view, setView] = useState<View>('overview');
+  const [month, setMonth] = useState<MonthFilter>('all');
+  const [query, setQuery] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<CategoryId | 'all'>('all');
+  const [merchantFilter, setMerchantFilter] = useState<string | null>(null);
+  const [catTarget, setCatTarget] = useState<MerchantTarget | null>(null);
+  const [logsOpen, setLogsOpen] = useState(false);
+  const [logsVersion, setLogsVersion] = useState(0);
+  const [captureOpen, setCaptureOpen] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [, setTick] = useState(0);
+
+  useEffect(() => subscribeLogs(() => setLogsVersion((value) => value + 1)), []);
+
+  // Keeps "12s ago" honest without re-rendering the analytics.
+  useEffect(() => {
+    const id = window.setInterval(() => setTick((value) => value + 1), 15_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [view]);
+
+  const analysis = useMemo(
+    () => analyse(ledger.transactions, overrides, month, settings.currency, rules),
+    [ledger.transactions, overrides, month, settings.currency, rules],
+  );
+
+  const budgetMonth = month === 'all' ? currentMonth() : month;
+  const budgetView = useMemo(
+    () => analyse(ledger.transactions, overrides, budgetMonth, settings.currency, rules),
+    [ledger.transactions, overrides, budgetMonth, settings.currency, rules],
+  );
+  const budget = useMemo(
+    () => budgetSummary(budgetMonth, budgetView.categories, settings.budgets),
+    [budgetMonth, budgetView.categories, settings.budgets],
+  );
+
+  const subscriptions = useMemo(
+    () => findSubscriptions(ledger.transactions, overrides, rules),
+    [ledger.transactions, overrides, rules],
+  );
+
+  const merchants = useMemo(() => {
+    const map = new Map<string, { key: string; name: string; count: number }>();
+    for (const txn of ledger.transactions) {
+      if (txn.declined) continue;
+      const row = map.get(txn.key) ?? { key: txn.key, name: txn.merchant, count: 0 };
+      row.count += 1;
+      map.set(txn.key, row);
+    }
+    return [...map.values()].sort((a, b) => b.count - a.count);
+  }, [ledger.transactions]);
+
+  const statementSummary = useMemo(() => {
+    if (ledger.coverage.length === 0) return null;
+    const starts = ledger.coverage.map((entry) => entry.start).sort();
+    const ends = ledger.coverage.map((entry) => entry.end).sort();
+    return { count: ledger.coverage.length, first: starts[0], last: ends[ends.length - 1] };
+  }, [ledger.coverage]);
+
+  /** A merchant target built from the whole ledger, not just the visible month. */
+  function categoriseMerchant(key: string) {
+    const rows = ledger.transactions.filter((txn) => txn.key === key && !txn.declined);
+    if (rows.length === 0) return;
+    setCatTarget({
+      key,
+      name: rows[0].merchant,
+      count: rows.length,
+      total: rows.reduce((sum, txn) => sum + txn.amount, 0),
+      category: categoryOf(rows[0], overrides, rules),
+    });
+  }
+
+  function openMerchant(key: string) {
+    setMerchantFilter(key);
+    setCategoryFilter('all');
+    setQuery('');
+    setView('activity');
+  }
+
+  function openCategory(id: CategoryId) {
+    setCategoryFilter(id);
+    setMerchantFilter(null);
+    setQuery('');
+    setView('activity');
+  }
+
+  async function pushCaptures() {
+    if (!settings.proxyUrl) {
+      setView('settings');
+      return;
+    }
+    try {
+      const count = await appendTransactions(
+        { url: settings.proxyUrl, token: settings.proxyToken },
+        spend.captures,
+      );
+      logInfo('Captures sent to the sheet', `${count} rows appended`);
+    } catch (cause) {
+      logError('Sending captures failed', cause instanceof Error ? cause.message : String(cause));
+      setLogsOpen(true);
+    }
+  }
+
+  const status = (() => {
+    if (syncing) return { dot: 'bg-sky-400', text: 'Syncing…' };
+    if (phase === 'error') return { dot: 'bg-rose-400', text: `Sync failed · ${relativeTime(fetchedAt)} old` };
+    if (source === 'live') return { dot: 'bg-emerald-400', text: `Live · ${relativeTime(fetchedAt)}` };
+    if (source === 'cache') return { dot: 'bg-amber-400', text: `Saved copy · ${relativeTime(fetchedAt)}` };
+    return { dot: 'bg-violet-400', text: `Snapshot · ${relativeTime(fetchedAt)}` };
+  })();
+
+  const errors = errorCount();
+  const monthText = month === 'all' ? 'All time' : monthLabel(month);
+
+  return (
+    <div className="app-shell">
+      <div className="flex">
+        <aside className="rail">
+          <div className="flex items-center gap-3 px-1">
+            <span className="brand-mark">
+              <Mark />
+            </span>
+            <div>
+              <p className="text-[15px] font-semibold leading-tight text-white">SpendLens</p>
+              <p className="text-[11px] text-white/35">spending, explained</p>
+            </div>
+          </div>
+
+          <nav className="flex flex-col gap-1">
+            {NAV.map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setView(item.id)}
+                  className={`rail-item ${view === item.id ? 'rail-item-active' : ''}`}
+                  aria-current={view === item.id ? 'page' : undefined}
+                >
+                  <Icon size={17} strokeWidth={1.8} />
+                  {item.label}
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="mt-auto space-y-3">
+            <div className="rounded-2xl border border-white/7 bg-white/[0.025] p-3">
+              <div className="flex items-center gap-2">
+                <span className={`h-1.5 w-1.5 rounded-full ${status.dot}`} />
+                <span className="text-[11.5px] text-white/65">{status.text}</span>
+              </div>
+              <p className="mt-1.5 text-[10.5px] leading-snug text-white/30">
+                {ledger.transactions.length} rows · {ledger.statements.length} statements · {settings.currency}
+              </p>
+              <button
+                type="button"
+                onClick={() => void spend.refresh()}
+                disabled={syncing}
+                className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/10 py-1.5 text-[11.5px] text-white/70 transition hover:bg-white/5 disabled:opacity-50"
+              >
+                <RefreshCw size={12} className={syncing ? 'spin' : ''} />
+                Sync now
+              </button>
+            </div>
+
+            <button type="button" onClick={() => setLogsOpen(true)} className="rail-item">
+              <ScrollText size={17} strokeWidth={1.8} />
+              Logs
+              {errors > 0 && (
+                <span className="ml-auto rounded-full bg-rose-400/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-200">
+                  {errors}
+                </span>
+              )}
+            </button>
+            <p className="px-1 text-[10px] text-white/20">
+              v{__APP_VERSION__} · {window.spendlens?.isDesktop ? 'desktop' : 'app'}
+            </p>
+          </div>
+        </aside>
+
+        <div className="min-w-0 flex-1">
+          <header className="sticky top-0 z-20 border-b border-white/6 bg-[#06070e]/72 backdrop-blur-2xl">
+            <div className="page-shell px-4 py-3.5 lg:px-8 lg:py-4">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className="brand-mark h-8 w-8 rounded-xl lg:hidden">
+                    <Mark />
+                  </span>
+                  <div className="min-w-0">
+                    <h1 className="truncate text-[15px] font-semibold tracking-tight text-white lg:text-[17px]">
+                      {TITLES[view]}
+                    </h1>
+                    <p className="truncate text-[11px] text-white/35">
+                      {monthText} · {analysis.count} payments
+                      {phase === 'error' ? ' · showing the last good read' : ''}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <span
+                    className="hidden items-center gap-2 rounded-full border border-white/8 bg-white/[0.03] px-3 py-1.5 text-[11.5px] text-white/65 sm:inline-flex"
+                    title={spend.error ?? `Last read ${new Date(fetchedAt).toLocaleString('en-GB')}`}
+                  >
+                    <span className={`h-1.5 w-1.5 rounded-full ${status.dot}`} />
+                    {status.text}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setCaptureOpen(true)}
+                    className="btn px-2.5 py-2"
+                    aria-label="Capture a bank alert"
+                    title="Capture a bank alert"
+                  >
+                    <Camera size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReportOpen(true)}
+                    className="btn hidden px-2.5 py-2 sm:inline-flex"
+                    aria-label="Monthly report"
+                    title="Monthly report (print or save as PDF)"
+                  >
+                    <FileText size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void spend.refresh()}
+                    disabled={syncing}
+                    className="btn px-2.5 py-2"
+                    aria-label="Sync now"
+                    title="Sync now"
+                  >
+                    <RefreshCw size={15} className={syncing ? 'spin' : ''} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLogsOpen(true)}
+                    className="btn relative px-2.5 py-2"
+                    aria-label="Open logs"
+                    title="Open logs"
+                  >
+                    <ScrollText size={15} />
+                    {errors > 0 && (
+                      <span className="absolute -right-1 -top-1 grid h-4 min-w-4 place-items-center rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white">
+                        {errors}
+                      </span>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div className="no-scrollbar mt-3 flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                <Pill active={month === 'all'} onClick={() => setMonth('all')}>
+                  All time
+                </Pill>
+                {analysis.months.map((row) => (
+                  <Pill
+                    key={row.month}
+                    active={month === row.month}
+                    onClick={() => setMonth(row.month)}
+                    title={row.label}
+                  >
+                    {row.shortLabel}
+                    <span className="tnum text-[10px] opacity-50">{compact(row.total)}</span>
+                  </Pill>
+                ))}
+              </div>
+            </div>
+          </header>
+
+          <main className="page-shell px-4 pb-28 pt-4 lg:px-8 lg:pb-10 lg:pt-6">
+            {phase === 'error' && (
+              <div className="mb-4 flex flex-wrap items-center gap-3 rounded-2xl border border-amber-300/25 bg-amber-300/[0.07] px-4 py-3">
+                <TriangleAlert size={16} className="shrink-0 text-amber-200" />
+                <p className="min-w-0 flex-1 text-[12.5px] leading-snug text-amber-100/90">
+                  {spend.error ?? 'The live read failed.'} The statements and the saved copy are still on screen,{' '}
+                  {relativeTime(fetchedAt)} old — nothing was replaced by an estimate.
+                </p>
+                <button type="button" className="btn shrink-0" onClick={() => void spend.refresh()} disabled={syncing}>
+                  <RefreshCw size={13} className={syncing ? 'spin' : ''} />
+                  Retry
+                </button>
+              </div>
+            )}
+
+            {view === 'overview' && (
+              <Overview
+                analysis={analysis}
+                budget={budget}
+                currency={settings.currency}
+                monthLabelText={monthText}
+                budgetMonthLabel={monthLabel(budgetMonth)}
+                statementSummary={statementSummary}
+                onMerchant={openMerchant}
+                onCategory={openCategory}
+                onCategorise={categoriseMerchant}
+                onEditBudgets={() => setView('settings')}
+                onOpenReview={() => setView('review')}
+              />
+            )}
+            {view === 'months' && (
+              <MonthlySheet
+                transactions={ledger.transactions}
+                overrides={overrides}
+                rules={rules}
+                currency={settings.currency}
+                activeMonth={month}
+                onOpenMonth={(picked) => {
+                  setMonth(picked);
+                  setView('overview');
+                }}
+              />
+            )}
+            {view === 'breakdown' && (
+              <Breakdown
+                analysis={analysis}
+                subscriptions={subscriptions}
+                currency={settings.currency}
+                onMerchant={openMerchant}
+                onCategory={openCategory}
+                onCategorise={categoriseMerchant}
+              />
+            )}
+            {view === 'activity' && (
+              <Activity
+                analysis={analysis}
+                currency={settings.currency}
+                overrides={overrides}
+                rules={rules}
+                query={query}
+                setQuery={setQuery}
+                category={categoryFilter}
+                setCategory={setCategoryFilter}
+                merchant={merchantFilter}
+                clearMerchant={() => setMerchantFilter(null)}
+                onCategorise={categoriseMerchant}
+              />
+            )}
+            {view === 'review' && (
+              <Review
+                ledger={ledger}
+                analysis={analysis}
+                currency={settings.currency}
+                captures={spend.captures}
+                onCategorise={categoriseMerchant}
+                onCapture={() => setCaptureOpen(true)}
+                onRemoveCapture={spend.removeCapture}
+                onPushCaptures={() => void pushCaptures()}
+                canPush={Boolean(settings.proxyUrl)}
+              />
+            )}
+            {view === 'settings' && (
+              <SettingsView
+                spend={spend}
+                onOpenLogs={() => setLogsOpen(true)}
+                logsVersion={logsVersion}
+                merchants={merchants}
+              />
+            )}
+          </main>
+
+          <footer className="page-shell px-4 pb-28 text-[10.5px] leading-relaxed text-white/25 lg:px-8 lg:pb-8">
+            SpendLens v{__APP_VERSION__} · built {new Date(__BUILD_TIME__).toLocaleDateString('en-GB')} ·{' '}
+            {source === 'live' ? 'live from Google Sheets' : source === 'cache' ? 'saved copy on this device' : 'bundled snapshot'}{' '}
+            · {ledger.statements.length} statements verified · {ledger.reconciliation.statementCount} statement rows
+            {ledger.stats.declined > 0 && ` · ${ledger.stats.declined} declined attempt(s) excluded`}
+          </footer>
+        </div>
+      </div>
+
+      <nav className="bottom-bar" aria-label="Sections">
+        {NAV.map((item) => {
+          const Icon = item.icon;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setView(item.id)}
+              className={`bottom-item ${view === item.id ? 'bottom-item-active' : ''}`}
+              aria-current={view === item.id ? 'page' : undefined}
+            >
+              <Icon size={18} strokeWidth={1.8} />
+              {item.label}
+            </button>
+          );
+        })}
+      </nav>
+
+      {catTarget && (
+        <CategoryMenu
+          target={catTarget}
+          currency={settings.currency}
+          onPick={(category) => {
+            spend.setOverride(catTarget.key, category);
+            setCatTarget(null);
+          }}
+          onReset={() => {
+            spend.setOverride(catTarget.key, '');
+            setCatTarget(null);
+          }}
+          onClose={() => setCatTarget(null)}
+        />
+      )}
+
+      {logsOpen && <LogsDrawer onClose={() => setLogsOpen(false)} />}
+
+      {captureOpen && (
+        <CaptureSheet
+          currency={settings.currency}
+          onAdd={(draft) => {
+            spend.addCapture(draft);
+          }}
+          onClose={() => setCaptureOpen(false)}
+        />
+      )}
+
+      {reportOpen && (
+        <ReportView
+          analysis={analysis}
+          budget={budget}
+          subscriptions={subscriptions}
+          currency={settings.currency}
+          statementCount={ledger.statements.length}
+          onClose={() => setReportOpen(false)}
+        />
+      )}
+    </div>
+  );
+}
+
+/** The mark: a lens over three descending bars. */
+function Mark() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden>
+      <circle cx="10.5" cy="10.5" r="6.2" stroke="currentColor" strokeWidth="1.9" />
+      <path d="M15.2 15.2 20 20" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+      <path d="M8 12.2v-2.4M10.5 12.2V7.6M13 12.2V9.2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  );
+}

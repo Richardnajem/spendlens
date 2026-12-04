@@ -1,0 +1,17 @@
+node_modules/
+dist/
+release/
+android/app/build/
+android/build/
+android/.gradle/
+android/local.properties
+*.apk
+*.log
+.DS_Store
+tmp/
+statements/
+src/data/statements.json
+src/data/snapshot.json
+*.tsbuildinfo
+screenshot-*.png
+android/app/src/main/assets/

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">SpendLens</string>
+    <string name="title_activity_main">SpendLens</string>
+    <string name="package_name">com.richard.spendlens</string>
+    <string name="custom_url_scheme">com.richard.spendlens</string>
+</resources>

@@ -1,0 +1,19 @@
+{
+  "name": "SpendLens — spending analysis",
+  "short_name": "SpendLens",
+  "description": "Live spending analysis and merchant categorisation for a Google Sheet ledger.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#06070e",
+  "theme_color": "#06070e",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

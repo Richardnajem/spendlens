@@ -1,0 +1,690 @@
+import { useState, type FormEvent } from 'react';
+import { CheckCircle2, Download, RefreshCw, ScrollText, Trash2, Upload } from 'lucide-react';
+import type { SpendState } from '../lib/useSpend';
+import { parseSheetInput } from '../lib/sheet';
+import { clearCache, exportProfile, importProfile } from '../lib/storage';
+import { getLogs, error as logError, info as logInfo } from '../lib/logger';
+import { DEFAULT_SHEET } from '../lib/sheet-config';
+import { appendTransactions, pullProfile, pushProfile } from '../lib/proxy';
+import { CATEGORIES } from '../lib/catalog';
+import type { CategoryId } from '../lib/types';
+import { money, relativeTime } from '../lib/format';
+import { checkForUpdates, UPDATE_REPO, type UpdateResult } from '../lib/updates';
+import { Card, Empty } from './ui';
+
+const SYNC_OPTIONS = [
+  { value: 0, label: 'Manual only' },
+  { value: 30, label: 'Every 30 seconds' },
+  { value: 60, label: 'Every minute' },
+  { value: 300, label: 'Every 5 minutes' },
+  { value: 900, label: 'Every 15 minutes' },
+];
+
+export function SettingsView({
+  spend,
+  onOpenLogs,
+  logsVersion,
+  merchants,
+}: {
+  spend: SpendState;
+  onOpenLogs: () => void;
+  logsVersion: number;
+  merchants: Array<{ key: string; name: string; count: number }>;
+}) {
+  const { settings, updateSettings, ledger, source, fetchedAt, phase, syncing, refresh, overrides, clearOverrides } =
+    spend;
+
+  const [sourceInput, setSourceInput] = useState(
+    `https://docs.google.com/spreadsheets/d/${settings.sheetId}/edit#gid=${settings.gid}`,
+  );
+  const [gidInput, setGidInput] = useState(settings.gid);
+  const [currencyInput, setCurrencyInput] = useState(settings.currency);
+  const [proxyInput, setProxyInput] = useState(settings.proxyUrl);
+  const [tokenInput, setTokenInput] = useState(settings.proxyToken);
+  const [rulePattern, setRulePattern] = useState('');
+  const [ruleCategory, setRuleCategory] = useState<CategoryId>('dining');
+  const [aliasFrom, setAliasFrom] = useState('');
+  const [aliasTo, setAliasTo] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [updateTokenInput, setUpdateTokenInput] = useState(settings.updateToken ?? '');
+  const [update, setUpdate] = useState<UpdateResult | null>(null);
+  const [checking, setChecking] = useState(false);
+
+  const recent = logsVersion >= 0 ? getLogs().slice(0, 4) : [];
+  const overrideCount = Object.keys(overrides).length;
+  const budgetTotal = Object.values(settings.budgets ?? {}).reduce((sum, value) => sum + Number(value ?? 0), 0);
+
+  function saveSource(event: FormEvent) {
+    event.preventDefault();
+    const parsed = parseSheetInput(sourceInput);
+    if (!parsed) {
+      setFormError('That is not a Google Sheet link. Paste the full URL, or the id on its own.');
+      return;
+    }
+    const gid = gidInput.trim();
+    if (gid && !/^\d+$/.test(gid)) {
+      setFormError('The tab id (gid) is the number after "gid=" in the link.');
+      return;
+    }
+    setFormError(null);
+    updateSettings({ sheetId: parsed.sheetId, gid: gid || parsed.gid });
+    setSourceInput(`https://docs.google.com/spreadsheets/d/${parsed.sheetId}/edit#gid=${gid || parsed.gid}`);
+    setNote('Saved — syncing from the new tab now.');
+  }
+
+  function setBudget(id: CategoryId, value: string) {
+    const budgets = { ...(settings.budgets ?? {}) };
+    const amount = Number(value);
+    if (!value.trim() || !Number.isFinite(amount) || amount <= 0) delete budgets[id];
+    else budgets[id] = amount;
+    updateSettings({ budgets });
+  }
+
+  function downloadProfile() {
+    const blob = new Blob([JSON.stringify(exportProfile(), null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `spendlens-profile-${new Date().toISOString().slice(0, 10)}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+    logInfo('Exported the profile', 'Categories, merges, rules and budgets.');
+  }
+
+  async function uploadProfile(file: File) {
+    try {
+      const text = await file.text();
+      const result = importProfile(JSON.parse(text));
+      if (!result.ok) {
+        setNote(result.detail);
+        logError('Profile import refused', result.detail);
+        return;
+      }
+      logInfo('Profile imported', result.detail);
+      setNote(`${result.detail} Reloading to apply it.`);
+      window.setTimeout(() => window.location.reload(), 900);
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      logError('Profile import failed', message);
+      setNote(`Could not read that file: ${message}`);
+    }
+  }
+
+  async function syncProfile(direction: 'push' | 'pull') {
+    const cfg = { url: settings.proxyUrl, token: settings.proxyToken };
+    try {
+      if (direction === 'push') {
+        await pushProfile(cfg, { overrides, aliases: spend.aliases, rules: spend.rules });
+        setNote('Pushed your categories, merges and rules to the sheet.');
+        logInfo('Profile pushed', 'Stored in the private endpoint.');
+      } else {
+        const profile = await pullProfile(cfg);
+        const merged = importProfile({ version: 1, exportedAt: new Date().toISOString(), ...profile });
+        setNote(merged.detail);
+        logInfo('Profile pulled', merged.detail);
+        if (merged.ok) window.setTimeout(() => window.location.reload(), 900);
+      }
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      logError(`Profile ${direction} failed`, message);
+      setNote(message);
+    }
+  }
+
+  async function sendCaptures() {
+    try {
+      const count = await appendTransactions(
+        { url: settings.proxyUrl, token: settings.proxyToken },
+        spend.captures,
+      );
+      setNote(`Sent ${count} capture${count === 1 ? '' : 's'} to the sheet.`);
+      logInfo('Captures appended to the sheet', `${count} rows`);
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      logError('Sending captures failed', message);
+      setNote(message);
+    }
+  }
+
+  async function runUpdateCheck() {
+    setChecking(true);
+    const result = await checkForUpdates(__APP_VERSION__, updateTokenInput);
+    setUpdate(result);
+    setChecking(false);
+  }
+
+  return (
+    <div className="space-y-4 sm:space-y-5">
+      <Card title="Data source" hint="The tab SpendLens reads, and the currency label on every figure.">
+        <form onSubmit={saveSource} className="space-y-3">
+          <div>
+            <label className="field-label" htmlFor="sheet-url">
+              Sheet link or id
+            </label>
+            <input
+              id="sheet-url"
+              className="field"
+              value={sourceInput}
+              onChange={(event) => {
+                setSourceInput(event.target.value);
+                setNote(null);
+              }}
+              spellCheck={false}
+              placeholder="https://docs.google.com/spreadsheets/d/…/edit#gid=0"
+            />
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="field-label" htmlFor="sheet-gid">
+                Tab id (gid)
+              </label>
+              <input
+                id="sheet-gid"
+                className="field"
+                value={gidInput}
+                onChange={(event) => setGidInput(event.target.value.replace(/[^0-9]/g, ''))}
+                inputMode="numeric"
+                placeholder={DEFAULT_SHEET.gid}
+              />
+            </div>
+            <div>
+              <label className="field-label" htmlFor="currency">
+                Currency label
+              </label>
+              <input
+                id="currency"
+                className="field"
+                value={currencyInput}
+                onChange={(event) => {
+                  const clean = event.target.value.trim().toUpperCase().slice(0, 4);
+                  setCurrencyInput(clean);
+                  if (clean) updateSettings({ currency: clean });
+                }}
+                maxLength={4}
+              />
+            </div>
+          </div>
+
+          {formError && (
+            <p className="rounded-xl border border-rose-400/25 bg-rose-400/10 px-3 py-2 text-[12px] text-rose-100">
+              {formError}
+            </p>
+          )}
+
+          <div className="flex flex-wrap gap-2">
+            <button type="submit" className="btn btn-primary">
+              Save and sync
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                updateSettings({ sheetId: DEFAULT_SHEET.id, gid: DEFAULT_SHEET.gid });
+                setSourceInput(`https://docs.google.com/spreadsheets/d/${DEFAULT_SHEET.id}/edit#gid=${DEFAULT_SHEET.gid}`);
+                setGidInput(DEFAULT_SHEET.gid);
+                setNote('Back to the sheet this app was built for.');
+              }}
+            >
+              Reset to the original sheet
+            </button>
+          </div>
+        </form>
+      </Card>
+
+      <Card
+        title="Private endpoint (optional)"
+        hint="Deploy integrations/apps-script so the sheet can stay unshared, captures can append, and your categories follow you between devices."
+      >
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label className="field-label" htmlFor="proxy-url">
+              Apps Script web app URL
+            </label>
+            <input
+              id="proxy-url"
+              className="field"
+              value={proxyInput}
+              onChange={(event) => setProxyInput(event.target.value)}
+              placeholder="https://script.google.com/macros/s/…/exec"
+              spellCheck={false}
+            />
+          </div>
+          <div>
+            <label className="field-label" htmlFor="proxy-token">
+              Token (same as the script's TOKEN)
+            </label>
+            <input
+              id="proxy-token"
+              className="field"
+              type="password"
+              value={tokenInput}
+              onChange={(event) => setTokenInput(event.target.value)}
+              placeholder="a long random string"
+            />
+          </div>
+        </div>
+
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => {
+              updateSettings({ proxyUrl: proxyInput.trim(), proxyToken: tokenInput.trim() });
+              setNote(proxyInput.trim() ? 'Saved. The next sync reads through the private endpoint.' : 'Cleared — reading the public CSV again.');
+            }}
+          >
+            Save endpoint
+          </button>
+          <button type="button" className="btn" onClick={() => void syncProfile('push')} disabled={!settings.proxyUrl}>
+            Push categories
+          </button>
+          <button type="button" className="btn" onClick={() => void syncProfile('pull')} disabled={!settings.proxyUrl}>
+            Pull categories
+          </button>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => void sendCaptures()}
+            disabled={!settings.proxyUrl || spend.captures.length === 0}
+          >
+            Send {spend.captures.length || ''} captures to the sheet
+          </button>
+        </div>
+        <p className="mt-2 text-[11px] leading-relaxed text-white/35">
+          Without an endpoint the app reads the public CSV, captures stay on this device and categories live in this
+          browser. Setup steps are in <code className="text-white/50">integrations/apps-script/README.md</code>.
+        </p>
+      </Card>
+
+      <Card title="Budgets" hint={`Monthly figures per category${budgetTotal > 0 ? ` · ${money(budgetTotal, settings.currency)} planned` : ''}. Leave blank for no budget.`}>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {CATEGORIES.map((category) => (
+            <label key={category.id} className="flex items-center gap-2.5 rounded-xl border border-white/6 px-2.5 py-1.5">
+              <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: category.color }} />
+              <span className="min-w-0 flex-1 truncate text-[12px] text-white/65">{category.label}</span>
+              <input
+                className="field w-[92px] px-2 py-1 text-right text-[12px]"
+                type="number"
+                min="0"
+                step="50"
+                inputMode="numeric"
+                value={settings.budgets?.[category.id] ?? ''}
+                onChange={(event) => setBudget(category.id, event.target.value)}
+                aria-label={`${category.label} monthly budget`}
+                placeholder="—"
+              />
+            </label>
+          ))}
+        </div>
+      </Card>
+
+      <Card title="Keyword rules" hint="Your rules are checked before the built-in list. A rule matches any merchant key containing the text.">
+        <div className="flex flex-wrap items-end gap-2">
+          <div className="min-w-[160px] flex-1">
+            <label className="field-label" htmlFor="rule-pattern">
+              Contains
+            </label>
+            <input
+              id="rule-pattern"
+              className="field"
+              value={rulePattern}
+              onChange={(event) => setRulePattern(event.target.value.toUpperCase())}
+              placeholder="e.g. CAREEM QUIK"
+            />
+          </div>
+          <div>
+            <label className="field-label" htmlFor="rule-category">
+              Category
+            </label>
+            <select
+              id="rule-category"
+              className="field"
+              value={ruleCategory}
+              onChange={(event) => setRuleCategory(event.target.value as CategoryId)}
+            >
+              {CATEGORIES.map((category) => (
+                <option key={category.id} value={category.id}>
+                  {category.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => {
+              spend.addRule(rulePattern, ruleCategory);
+              setRulePattern('');
+            }}
+            disabled={!rulePattern.trim()}
+          >
+            Add rule
+          </button>
+        </div>
+
+        {spend.rules.length > 0 && (
+          <ul className="mt-3 divide-y divide-white/5">
+            {spend.rules.map((rule) => (
+              <li key={rule.id} className="flex items-center gap-2 py-1.5 text-[12px]">
+                <span className="text-white/70">{rule.pattern}</span>
+                <span className="text-white/25">→</span>
+                <span className="text-white/50">{rule.category}</span>
+                <button
+                  type="button"
+                  onClick={() => spend.removeRule(rule.id)}
+                  className="ml-auto rounded-lg p-1.5 text-white/30 hover:bg-white/5 hover:text-rose-200"
+                  aria-label="Remove rule"
+                >
+                  <Trash2 size={12} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+
+      <Card title="Merge merchants" hint="The same shop sometimes appears under two names. Merge the shorter one into the longer and every row becomes one merchant.">
+        <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+          <select className="field" value={aliasFrom} onChange={(event) => setAliasFrom(event.target.value)} aria-label="Merchant to merge">
+            <option value="">Merge this…</option>
+            {merchants.map((merchant) => (
+              <option key={merchant.key} value={merchant.key}>
+                {merchant.name} ({merchant.count})
+              </option>
+            ))}
+          </select>
+          <select className="field" value={aliasTo} onChange={(event) => setAliasTo(event.target.value)} aria-label="Into this merchant">
+            <option value="">…into this</option>
+            {merchants.map((merchant) => (
+              <option key={merchant.key} value={merchant.key}>
+                {merchant.name} ({merchant.count})
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={!aliasFrom || !aliasTo || aliasFrom === aliasTo}
+            onClick={() => {
+              spend.setAlias(aliasFrom, aliasTo);
+              setNote('Merged. The review lists and totals use the merged merchant now.');
+              setAliasFrom('');
+              setAliasTo('');
+            }}
+          >
+            Merge
+          </button>
+        </div>
+
+        {Object.keys(spend.aliases).length > 0 && (
+          <ul className="mt-3 divide-y divide-white/5">
+            {Object.entries(spend.aliases).map(([from, to]) => (
+              <li key={from} className="flex items-center gap-2 py-1.5 text-[11.5px]">
+                <span className="truncate text-white/60">{from}</span>
+                <span className="text-white/25">→</span>
+                <span className="truncate text-white/50">{to}</span>
+                <button
+                  type="button"
+                  onClick={() => spend.removeAlias(from)}
+                  className="ml-auto rounded-lg p-1.5 text-white/30 hover:bg-white/5 hover:text-rose-200"
+                  aria-label="Remove merge"
+                >
+                  <Trash2 size={12} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+
+      <Card title="Sync" hint="Live reads happen while the app is open and on screen.">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <label className="field-label" htmlFor="sync-interval">
+              Refresh
+            </label>
+            <select
+              id="sync-interval"
+              className="field"
+              value={settings.autoSyncSeconds}
+              onChange={(event) => updateSettings({ autoSyncSeconds: Number(event.target.value) })}
+            >
+              {SYNC_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <p className="field-label">Last state</p>
+            <div className="rounded-xl border border-white/8 bg-white/[0.025] px-3 py-2.5 text-[12.5px]">
+              <p className="text-white/75">
+                {phase === 'error'
+                  ? 'The last read failed — showing the previous rows'
+                  : source === 'live'
+                    ? 'Live from the sheet'
+                    : source === 'cache'
+                      ? 'Saved copy on this device'
+                      : 'Bundled snapshot'}
+              </p>
+              <p className="mt-0.5 text-[11px] text-white/35">
+                {ledger.stats.parsed} sheet rows · {ledger.transactions.length} ledger rows · {relativeTime(fetchedAt)}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-4 flex flex-wrap gap-2">
+          <button type="button" className="btn" onClick={() => void refresh()} disabled={syncing}>
+            <RefreshCw size={14} className={syncing ? 'spin' : ''} />
+            {syncing ? 'Syncing…' : 'Sync now'}
+          </button>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              clearCache();
+              setNote('Cached copy cleared — the next sync writes a fresh one.');
+            }}
+          >
+            <Trash2 size={14} />
+            Clear cached copy
+          </button>
+        </div>
+
+        <dl className="mt-4 grid grid-cols-2 gap-3 border-t border-white/6 pt-3 text-[11.5px] sm:grid-cols-4">
+          <Fact label="Sheet rows" value={String(ledger.stats.rows)} />
+          <Fact label="Parsed" value={String(ledger.stats.parsed)} />
+          <Fact label="Declined" value={String(ledger.stats.declined)} />
+          <Fact label="No merchant" value={String(ledger.stats.unlabelled)} />
+        </dl>
+      </Card>
+
+      <Card title="Statements" hint="Imported from PDFs and verified against each statement's own summary.">
+        <dl className="grid grid-cols-2 gap-3 text-[11.5px] sm:grid-cols-3">
+          <Fact label="Statements" value={String(ledger.statements.length)} />
+          <Fact label="Rows" value={String(ledger.reconciliation.statementCount)} />
+          <Fact label="Imported" value={relativeTime(new Date(ledger.generatedAt).getTime())} />
+        </dl>
+        <p className="mt-3 text-[11px] leading-relaxed text-white/35">
+          Drop new monthly PDFs into <code className="text-white/50">statements/</code> and run{' '}
+          <code className="text-white/50">npm run statements</code>; duplicates are skipped and a statement that does
+          not match its printed totals is refused.
+        </p>
+      </Card>
+
+      <Card
+        title="Move your setup"
+        hint="Categories, merges, rules and budgets as one file — for another device or a backup."
+      >
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn" onClick={downloadProfile}>
+            <Download size={14} />
+            Export profile
+          </button>
+          <label className="btn cursor-pointer">
+            <Upload size={14} />
+            Import profile
+            <input
+              type="file"
+              accept="application/json,.json"
+              className="hidden"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) void uploadProfile(file);
+                event.target.value = '';
+              }}
+            />
+          </label>
+        </div>
+        {overrideCount > 0 && (
+          <button type="button" className="btn mt-2" onClick={clearOverrides}>
+            Reset all manual categories ({overrideCount})
+          </button>
+        )}
+        {note && (
+          <p className="mt-3 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 text-[12px] text-white/60">
+            {note}
+          </p>
+        )}
+      </Card>
+
+      <Card
+        title="Logs"
+        hint="Every sync attempt and every failure is recorded here — nothing is console-only."
+        action={
+          <button type="button" className="pill" onClick={onOpenLogs}>
+            <ScrollText size={12} />
+            Open the log
+          </button>
+        }
+      >
+        {recent.length === 0 ? (
+          <Empty>Nothing logged yet.</Empty>
+        ) : (
+          <ul className="space-y-2">
+            {recent.map((entry) => (
+              <li key={entry.id} className="flex gap-2.5 text-[12px]">
+                <span
+                  className={`mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${
+                    entry.level === 'error' ? 'bg-rose-400' : entry.level === 'warn' ? 'bg-amber-400' : 'bg-sky-400'
+                  }`}
+                />
+                <span className="min-w-0">
+                  <span className="text-white/75">{entry.message}</span>
+                  {entry.detail && <span className="text-white/35"> — {entry.detail}</span>}
+                  <span className="ml-1.5 text-white/25">({relativeTime(entry.at)})</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+
+      <Card
+        title="Updates"
+        hint={`Compares this build with the newest release on github.com/${UPDATE_REPO}. It reports, it never installs by itself.`}
+        action={
+          <button type="button" className="pill" onClick={() => void runUpdateCheck()} disabled={checking}>
+            <RefreshCw size={12} className={checking ? 'spin' : ''} />
+            {checking ? 'Checking…' : 'Check'}
+          </button>
+        }
+      >
+        <div className="grid gap-3 sm:grid-cols-[auto_1fr]">
+          <div>
+            <p className="text-[10px] uppercase tracking-[0.12em] text-white/30">This build</p>
+            <p className="tnum mt-1 text-[15px] font-semibold text-white/85">v{__APP_VERSION__}</p>
+            <p className="mt-0.5 text-[11px] text-white/35">{new Date(__BUILD_TIME__).toLocaleDateString('en-GB')}</p>
+          </div>
+          <div className="min-w-0">
+            <label className="field-label" htmlFor="update-token">
+              GitHub token (optional — the repository is private)
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <input
+                id="update-token"
+                className="field min-w-[180px] flex-1"
+                type="password"
+                value={updateTokenInput}
+                onChange={(event) => setUpdateTokenInput(event.target.value)}
+                placeholder="read-only token for the update check"
+                spellCheck={false}
+              />
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  updateSettings({ updateToken: updateTokenInput.trim() });
+                  setNote(updateTokenInput.trim() ? 'Update token saved on this device.' : 'Update token cleared.');
+                }}
+              >
+                Save token
+              </button>
+            </div>
+            <p className="mt-1.5 text-[10.5px] leading-relaxed text-white/30">
+              Stored only in this device's localStorage. Without it GitHub answers 404 for a private repository and the
+              check says so instead of guessing.
+            </p>
+          </div>
+        </div>
+
+        {update && (
+          <div
+            className={`mt-3 flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2 text-[12px] ${
+              update.status === 'available'
+                ? 'border-amber-300/25 bg-amber-300/[0.07] text-amber-100/90'
+                : update.status === 'current'
+                  ? 'border-emerald-300/25 bg-emerald-300/[0.06] text-emerald-100/90'
+                  : 'border-white/10 bg-white/[0.03] text-white/60'
+            }`}
+          >
+            {update.status === 'current' && <CheckCircle2 size={14} className="shrink-0" />}
+            <span className="min-w-0 flex-1">{update.message}</span>
+            {update.url && (
+              <a href={update.url} target="_blank" rel="noreferrer" className="btn shrink-0 px-2.5 py-1 text-[11.5px]">
+                <Download size={12} />
+                Open release
+              </a>
+            )}
+            <span className="text-[10.5px] text-white/30">{relativeTime(update.checkedAt)}</span>
+          </div>
+        )}
+      </Card>
+
+      <Card title="About" hint="What this build is, and what it will not do.">
+        <dl className="grid grid-cols-2 gap-3 text-[11.5px] sm:grid-cols-3">
+          <Fact label="Version" value={__APP_VERSION__} />
+          <Fact label="Built" value={new Date(__BUILD_TIME__).toLocaleString('en-GB')} />
+          <Fact label="Shell" value={shellName()} />
+        </dl>
+        <p className="mt-4 text-[12px] leading-relaxed text-white/45">
+          SpendLens reads the statements and the sheet and does the arithmetic. It never invents a figure: a declined
+          attempt is excluded and stated, a merchant no rule matches waits in “Needs a category”, a refund is money
+          back and a card payment is settlement — not income. Subscription dates are the observed cadence, not a
+          forecast.
+        </p>
+      </Card>
+    </div>
+  );
+}
+
+function Fact({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <dt className="text-[10px] uppercase tracking-[0.12em] text-white/30">{label}</dt>
+      <dd className="tnum mt-1 text-[12px] text-white/75">{value}</dd>
+    </div>
+  );
+}
+
+function shellName(): string {
+  if (typeof window !== 'undefined' && window.spendlens?.isDesktop) return 'Electron desktop';
+  if (typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent)) return 'Android app';
+  return 'Web';
+}
+

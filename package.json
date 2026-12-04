@@ -1,0 +1,70 @@
+{
+  "name": "spendlens",
+  "private": true,
+  "version": "0.1.1",
+  "type": "module",
+  "description": "SpendLens — live spending analysis for a Google Sheet ledger: categorises every merchant, explains the pattern, and runs on web, Android APK and Electron.",
+  "main": "electron/main.cjs",
+  "author": "Richard Najem",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 4173",
+    "snapshot": "node scripts/snapshot.mjs",
+    "statements": "node scripts/import-statements.mjs",
+    "electron": "npm run build && electron electron/main.cjs",
+    "electron:dev": "node scripts/electron-dev.mjs",
+    "electron:build": "npm run build && electron-builder --win nsis portable",
+    "cap:sync": "npm run build && npx cap sync",
+    "cap:android": "npm run build && npx cap sync android && node scripts/build-android.cjs"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.6.2",
+    "@capacitor/core": "^8.6.2",
+    "@capacitor/splash-screen": "^8.0.0",
+    "@capacitor/status-bar": "^8.0.0",
+    "lucide-react": "^1.77.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.6.2",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "^19.2.18",
+    "@types/react-dom": "^19.2.4",
+    "@vitejs/plugin-react": "^6.3.0",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.0.12",
+    "pdfjs-dist": "^6.5.438",
+    "tailwindcss": "^4.3.5",
+    "typescript": "~6.0.3",
+    "vite": "^8.3.8"
+  },
+  "build": {
+    "appId": "com.richard.spendlens",
+    "productName": "SpendLens",
+    "directories": {
+      "output": "release",
+      "buildResources": "public"
+    },
+    "files": [
+      "electron/**",
+      "dist/**",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "SpendLens-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "SpendLens-Portable-${version}.${ext}"
+    }
+  }
+}
