@@ -1,25 +1,50 @@
 import { parseCsv } from './csv';
+import { parseReceiptDay } from './receipt';
+import { suggestItemCategory, type GroceryCategory } from './item-catalog';
 
 /**
- * The grocery price log (`Grocery_Items` tab): one row per purchase, with the
- * item, the shop, the price paid and a category — and no header row.
+ * The grocery price log (`Grocery_Items` tab): one row per purchase —
+ * Date | Item | Store | Price | Category — with no header row.
  *
  * An item's "usual price" is the median of the prices recorded for it: not an
- * average, which one bulk buy would drag, and not a guess when only one purchase
- * exists — that one price is shown as a single observation.
+ * average, which one bulk buy would drag, and never a guess when only one
+ * purchase exists — that one price is shown as a single observation.
  */
+export interface PriceObservation {
+  name: string;
+  /** The row's category, or '' when a receipt supplied none. */
+  category: string;
+  /** YYYY-MM-DD when the row's date could be read, else null. */
+  day: string | null;
+  /** The date exactly as the source wrote it. */
+  raw: string;
+  price: number;
+  store: string;
+  /** Where this price came from: the sheet, or a receipt scanned in the app. */
+  source: 'sheet' | 'receipt';
+}
+
 export interface PriceItem {
   key: string;
   name: string;
-  /** Usual price: the median of the recorded prices. */
+  /** Usual price: the median of every observation. */
   price: number;
   min: number;
   max: number;
   count: number;
-  /** The shops this item was bought from, most frequent first. */
+  /** Shops this item was bought from, most frequent first. */
   stores: string[];
-  /** The item's category, most frequent first. */
   category: string;
+  observations: PriceObservation[];
+  latest: PriceObservation | null;
+  previousMedian: number | null;
+  /** Latest price against the median of the earlier ones. */
+  changePct: number | null;
+  /** Latest price at least 10% above the earlier median. */
+  dearer: boolean;
+  cheapest: { store: string; price: number } | null;
+  /** A keyword opinion while the item sits in Other/Misc. */
+  suggestion: { category: GroceryCategory; matched: string } | null;
 }
 
 export interface PriceStats {
@@ -27,6 +52,14 @@ export interface PriceStats {
   used: number;
   skipped: number;
   items: number;
+}
+
+export interface ExtraPrice {
+  item: string;
+  price: number;
+  qty: number;
+  store: string;
+  day: string | null;
 }
 
 const HEADER = /^(item|items|price|store|shop|category|date|amount)$/i;
@@ -41,12 +74,9 @@ function mostCommon(counts: Map<string, number>): string {
   return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '';
 }
 
-export function parsePricing(text: string): { items: PriceItem[]; stats: PriceStats } {
+export function parsePricing(text: string): { observations: PriceObservation[]; stats: PriceStats } {
   const rows = parseCsv(text);
-  const grouped = new Map<
-    string,
-    { name: string; prices: number[]; stores: Map<string, number>; categories: Map<string, number> }
-  >();
+  const observations: PriceObservation[] = [];
   let used = 0;
   let skipped = 0;
 
@@ -54,41 +84,131 @@ export function parsePricing(text: string): { items: PriceItem[]; stats: PriceSt
     const cells = row.map((cell) => (cell ?? '').trim());
     if (cells.every((cell) => cell === '')) continue;
 
-    // Date, Item, Store, Price, Category — the price column is the one that
-    // parses as a number, so a shifted row is skipped rather than misread.
+    const rawDate = cells[0] ?? '';
     const name = cells[1] ?? '';
     const store = cells[2] ?? '';
     const price = Number(cells[3]);
     const category = cells[4] ?? '';
 
-    if (!name || HEADER.test(name) || HEADER.test(store) || HEADER.test(category) || !Number.isFinite(price) || price <= 0) {
+    if (
+      !name ||
+      HEADER.test(name) ||
+      HEADER.test(store) ||
+      HEADER.test(category) ||
+      HEADER.test(rawDate) ||
+      !Number.isFinite(price) ||
+      price <= 0
+    ) {
       skipped += 1;
       continue;
     }
 
-    const key = name.toUpperCase();
-    const item = grouped.get(key) ?? { name, prices: [], stores: new Map<string, number>(), categories: new Map<string, number>() };
-    item.prices.push(price);
-    if (store) item.stores.set(store, (item.stores.get(store) ?? 0) + 1);
-    if (category) item.categories.set(category, (item.categories.get(category) ?? 0) + 1);
-    grouped.set(key, item);
+    observations.push({
+      name,
+      category,
+      day: parseReceiptDay(rawDate),
+      raw: rawDate,
+      price,
+      store,
+      source: 'sheet',
+    });
     used += 1;
   }
 
-  const items = [...grouped.entries()]
-    .map(([key, item]) => ({
-      key,
-      name: item.name,
-      price: median(item.prices),
-      min: Math.min(...item.prices),
-      max: Math.max(...item.prices),
-      count: item.prices.length,
-      stores: [...item.stores.entries()].sort((a, b) => b[1] - a[1]).map(([name]) => name),
-      category: mostCommon(item.categories) || 'Uncategorised',
-    }))
-    .sort((a, b) => a.name.localeCompare(b.name));
+  return {
+    observations,
+    stats: { rows: rows.length, used, skipped, items: new Set(observations.map((o) => o.name.toUpperCase())).size },
+  };
+}
 
-  return { items, stats: { rows: rows.length, used, skipped, items: items.length } };
+export function buildPricingItems(
+  observations: PriceObservation[],
+  extras: ExtraPrice[] = [],
+  overrides: Record<string, string> = {},
+): PriceItem[] {
+  const all: PriceObservation[] = [...observations];
+
+  for (const extra of extras) {
+    all.push({
+      name: extra.item,
+      category: '',
+      day: extra.day,
+      raw: extra.day ?? 'receipt',
+      price: extra.price,
+      store: extra.store,
+      source: 'receipt',
+    });
+    // A receipt that prints "2 x 3.50" is two observations at that price, so the
+    // history reflects what was actually paid per unit.
+    for (let index = 1; index < extra.qty; index += 1) {
+      all.push({ ...all[all.length - 1] });
+    }
+  }
+
+  interface Group {
+    name: string;
+    prices: number[];
+    stores: Map<string, number>;
+    categories: Map<string, number>;
+    observations: PriceObservation[];
+  }
+
+  const grouped = new Map<string, Group>();
+
+  for (const row of all) {
+    if (!row.name) continue;
+    const key = row.name.toUpperCase();
+    const item: Group = grouped.get(key) ?? {
+      name: row.name,
+      prices: [],
+      stores: new Map<string, number>(),
+      categories: new Map<string, number>(),
+      observations: [],
+    };
+    item.prices.push(row.price);
+    if (row.store) item.stores.set(row.store, (item.stores.get(row.store) ?? 0) + 1);
+    if (row.category) item.categories.set(row.category, (item.categories.get(row.category) ?? 0) + 1);
+    item.observations.push(row);
+    grouped.set(key, item);
+  }
+
+  return [...grouped.entries()]
+    .map(([key, item]) => {
+      const ordered = [...item.observations].sort((a, b) => {
+        if (a.day && b.day && a.day !== b.day) return a.day.localeCompare(b.day);
+        if (a.day && !b.day) return -1;
+        if (!a.day && b.day) return 1;
+        return 0;
+      });
+      const latest = ordered[ordered.length - 1] ?? null;
+      const earlier = ordered.slice(0, -1).map((observation) => observation.price);
+      const previousMedian = earlier.length ? median(earlier) : null;
+      const changePct =
+        latest && previousMedian && previousMedian > 0 ? (latest.price - previousMedian) / previousMedian : null;
+      const cheapest = ordered.reduce<PriceObservation | null>(
+        (best, observation) => (!best || observation.price < best.price ? observation : best),
+        null,
+      );
+      const category = overrides[key] || mostCommon(item.categories) || 'Uncategorised';
+      return {
+        key,
+        name: item.name,
+        price: median(item.prices),
+        min: Math.min(...item.prices),
+        max: Math.max(...item.prices),
+        count: item.prices.length,
+        stores: [...item.stores.entries()].sort((a, b) => b[1] - a[1]).map(([name]) => name),
+        category,
+        observations: ordered,
+        latest,
+        previousMedian,
+        changePct,
+        dearer: changePct !== null && changePct >= 0.1,
+        cheapest: cheapest?.store ? { store: cheapest.store, price: cheapest.price } : null,
+        suggestion: category === 'Other/Misc' || category === 'Uncategorised' ? suggestItemCategory(item.name) : null,
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export interface BasketLine {
@@ -109,7 +229,11 @@ export function basketTotal(lines: BasketLine[], items: Map<string, PriceItem>):
 
 /** How solid the usual price is, in words. */
 export function priceEvidence(item: PriceItem): string {
-  if (item.count === 1) return 'one purchase only';
-  if (item.min === item.max) return `${item.count} purchases, always ${item.min.toFixed(2)}`;
-  return `${item.count} purchases · ${item.min.toFixed(2)}–${item.max.toFixed(2)}`;
+  const receipts = item.observations.filter((observation) => observation.source === 'receipt').length;
+  const fromReceipts = receipts > 0 ? ` · ${receipts} from receipt${receipts === 1 ? '' : 's'}` : '';
+  if (item.count === 1) return `one purchase only${fromReceipts}`;
+  if (item.min === item.max) return `${item.count} purchases, always ${item.min.toFixed(2)}${fromReceipts}`;
+  return `${item.count} purchases · ${item.min.toFixed(2)}–${item.max.toFixed(2)}${fromReceipts}`;
 }
+
+export type { GroceryCategory };

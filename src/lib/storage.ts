@@ -22,6 +22,8 @@ const KEY = {
   aliases: 'spendlens:aliases',
   rules: 'spendlens:rules',
   basket: 'spendlens:pricing-basket',
+  receipts: 'spendlens:receipts',
+  itemCategories: 'spendlens:item-categories',
 } as const;
 
 function readJson<T>(key: string): T | null {
@@ -107,6 +109,41 @@ export function loadPricingBasket(): StoredBasketLine[] {
 
 export function savePricingBasket(lines: StoredBasketLine[]): void {
   writeJson(KEY.basket, lines);
+}
+
+/** A receipt line the user confirmed, kept beside the sheet's rows (not in it). */
+export interface StoredReceiptEntry {
+  id: string;
+  item: string;
+  price: number;
+  qty: number;
+  store: string;
+  day: string | null;
+  addedAt: number;
+}
+
+export function loadReceipts(): StoredReceiptEntry[] {
+  const stored = readJson<StoredReceiptEntry[]>(KEY.receipts);
+  if (!Array.isArray(stored)) return [];
+  return stored.filter(
+    (entry) => entry && typeof entry.item === 'string' && entry.item.trim() !== '' && Number.isFinite(entry.price) && entry.price > 0,
+  );
+}
+
+export function saveReceipts(entries: StoredReceiptEntry[]): void {
+  writeJson(KEY.receipts, entries);
+}
+
+/** Item-name overrides from the Pricing screen, keyed by the upper-case name. */
+export type ItemCategories = Record<string, string>;
+
+export function loadItemCategories(): ItemCategories {
+  const stored = readJson<ItemCategories>(KEY.itemCategories);
+  return stored && typeof stored === 'object' ? stored : {};
+}
+
+export function saveItemCategories(value: ItemCategories): void {
+  writeJson(KEY.itemCategories, value);
 }
 
 export type Aliases = Record<string, string>;

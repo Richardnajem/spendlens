@@ -28,7 +28,16 @@ import { Activity } from './components/Activity';
 import { Review } from './components/Review';
 import { MonthlySheet } from './components/MonthlySheet';
 import { PricingView } from './components/PricingView';
-import { loadPricingBasket, savePricingBasket, type StoredBasketLine } from './lib/storage';
+import {
+  loadItemCategories,
+  loadPricingBasket,
+  loadReceipts,
+  saveItemCategories,
+  savePricingBasket,
+  saveReceipts,
+  type StoredBasketLine,
+  type StoredReceiptEntry,
+} from './lib/storage';
 import { ReportView } from './components/ReportView';
 import { CaptureSheet } from './components/CaptureSheet';
 import { SettingsView } from './components/SettingsView';
@@ -95,11 +104,31 @@ export default function App() {
   const [captureOpen, setCaptureOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [pricingLines, setPricingLines] = useState<StoredBasketLine[]>(() => loadPricingBasket());
+  const [receipts, setReceipts] = useState<StoredReceiptEntry[]>(() => loadReceipts());
+  const [itemCategories, setItemCategories] = useState<Record<string, string>>(() => loadItemCategories());
   const [, setTick] = useState(0);
 
   function updateBasket(next: StoredBasketLine[]) {
     setPricingLines(next);
     savePricingBasket(next);
+  }
+
+  function addReceipts(entries: StoredReceiptEntry[]) {
+    setReceipts((previous) => {
+      const next = [...entries, ...previous];
+      saveReceipts(next);
+      return next;
+    });
+  }
+
+  // Functional update: "Apply all" calls this once per item in one tick, and a
+  // spread of the captured state would drop every change but the last.
+  function setItemCategory(key: string, category: string) {
+    setItemCategories((previous) => {
+      const next = { ...previous, [key]: category };
+      saveItemCategories(next);
+      return next;
+    });
   }
 
   useEffect(() => subscribeLogs(() => setLogsVersion((value) => value + 1)), []);
@@ -498,6 +527,10 @@ export default function App() {
                 currency={settings.currency}
                 lines={pricingLines}
                 setLines={updateBasket}
+                receipts={receipts}
+                onAddReceipt={addReceipts}
+                itemCategories={itemCategories}
+                onSetCategory={setItemCategory}
               />
             )}
             {view === 'settings' && (

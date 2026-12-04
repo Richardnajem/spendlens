@@ -1,7 +1,7 @@
 {
   "name": "spendlens",
   "private": true,
-  "version": "0.1.4",
+  "version": "0.1.5",
   "type": "module",
   "description": "SpendLens — live spending analysis for a Google Sheet ledger: categorises every merchant, explains the pattern, and runs on web, Android APK and Electron.",
   "main": "electron/main.cjs",
@@ -25,7 +25,8 @@
     "@capacitor/status-bar": "^8.0.0",
     "lucide-react": "^1.77.0",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "tesseract.js": "^7.0.0"
   },
   "devDependencies": {
     "@capacitor/cli": "^8.6.2",

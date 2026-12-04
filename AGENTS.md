@@ -54,6 +54,8 @@ Sheet rows outside coverage are counted normally. Nothing is counted twice.
 | Month-by-month sheet (per-month spend/refunds/net, sort, CSV, month detail, next-up charges) | `src/components/MonthlySheet.tsx` |
 | Pricing: the grocery price log → every item and its usual price, basket, edited prices | `src/lib/pricing.ts` → `src/components/PricingView.tsx` (read by `src/lib/usePricing.ts`) |
 | Which tab holds the grocery price log | `sheet.json` → `pricingTab` (`Grocery_Items`) read through `PRICING_TAB` in `src/lib/sheet-config.ts` |
+| Receipt OCR (photo → text → proposed lines, all editable) | `src/lib/receipt.ts` → `src/components/ReceiptSheet.tsx` |
+| Price history per item, change detection, keyword categories for items | `src/lib/pricing.ts`, `src/lib/item-catalog.ts` |
 | Optional income → "left after net spend" (Settings) | `settings.monthlyIncome` in `src/lib/types.ts`, shown in `src/components/Overview.tsx` |
 | Update check against GitHub releases (never installs) | `src/lib/updates.ts` → Settings ▸ Updates |
 | Windows dev launcher (`dev.bat`, `dev.bat electron`) | `dev.bat` |
@@ -85,6 +87,8 @@ Sheet rows outside coverage are counted normally. Nothing is counted twice.
   category until assigned; the assignment applies to every past and future row.
 - **Repeats are kept.** Two identical statement rows stay two rows and are shown
   in Review — only a person can decide a repeat was an error.
+- **OCR proposes, the user confirms.** The receipt reader (tesseract.js, English) lists every line it extracted with an editable name, quantity and price, prints the text it read, and flags a receipt whose lines do not add up to its printed total. Nothing OCR'd reaches the totals until a person ticks it and presses Add.
+- **A scanned receipt is local, and marked as such.** Receipt lines live in `spendlens:receipts` on the device (not written to the sheet) and every observation they add is labelled “receipt” in the item's history.
 - **A usual price is what you paid, not a catalogue price.** Pricing reads the `Grocery_Items` tab (Date | Item | Store | Price | Category, no header row) and shows each item's median price with its purchase count and min–max; a single purchase is labelled as one observation, a row that does not parse is counted and skipped rather than guessed, and a price you type over in the basket is marked as yours until “Reset prices”.
 - **A cadence is not a promise.** "Next up" lists only repeat charges whose expected date is still ahead of the last row; one whose expected date already passed inside the statements is reported as a broken cadence, never as "overdue".
 - **Income is typed, not inferred.** The optional monthly income is used only to show what is left after net spend, and the card says the figure was entered in Settings.
@@ -111,6 +115,8 @@ npm run electron         # build, then run the packaged-style desktop app
 npm run electron:build   # release/SpendLens-Setup-<version>.exe + Portable
 npm run cap:android      # build + cap sync + debug APK
 ```
+
+The receipt reader pulls tesseract.js from the bundle but its worker, wasm core and English model come from the tesseract.js CDN the first time a receipt is read (~5 MB). Offline the screen says the engine could not start instead of returning an empty read; the rest of the app works without it.
 
 APK output: `android/app/build/outputs/apk/debug/app-debug.apk`, copied to
 `SpendLens-<version>-debug.apk` in the project root. The `cap:android` script runs

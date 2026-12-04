@@ -1,17 +1,22 @@
 import { useMemo, useState } from 'react';
-import { Download, Minus, Plus, RefreshCw, RotateCcw, Search, Trash2 } from 'lucide-react';
-import { basketTotal, priceEvidence, unitPrice, type BasketLine, type PriceItem } from '../lib/pricing';
+import { Download, Minus, Plus, RefreshCw, RotateCcw, ScanLine, Search, Tags, Trash2, TrendingUp } from 'lucide-react';
+import { basketTotal, priceEvidence, unitPrice, type BasketLine, type ExtraPrice, type PriceItem } from '../lib/pricing';
 import { usePricing } from '../lib/usePricing';
-import { money, moneyInt, relativeTime } from '../lib/format';
+import { GROCERY_CATEGORIES, groceryColor } from '../lib/item-catalog';
+import type { StoredReceiptEntry } from '../lib/storage';
+import { dayLabel, money, moneyInt, percent, relativeTime } from '../lib/format';
 import { info as logInfo } from '../lib/logger';
-import { Card, Empty } from './ui';
+import { Card, Dot, Empty } from './ui';
+import { Columns } from './Charts';
+import { ReceiptSheet } from './ReceiptSheet';
 
-type Sort = 'name' | 'price' | 'bought';
+type Sort = 'name' | 'price' | 'bought' | 'dearer';
 
 const SORT_LABEL: Record<Sort, string> = {
   name: 'A–Z',
   price: 'Highest price',
   bought: 'Most bought',
+  dearer: 'Rising most',
 };
 
 export function PricingView({
@@ -19,16 +24,31 @@ export function PricingView({
   currency,
   lines,
   setLines,
+  receipts,
+  onAddReceipt,
+  itemCategories,
+  onSetCategory,
 }: {
   sheetId: string;
   currency: string;
   lines: BasketLine[];
   setLines: (lines: BasketLine[]) => void;
+  receipts: StoredReceiptEntry[];
+  onAddReceipt: (entries: StoredReceiptEntry[]) => void;
+  itemCategories: Record<string, string>;
+  onSetCategory: (key: string, category: string) => void;
 }) {
-  const pricing = usePricing(sheetId);
+  const extras: ExtraPrice[] = useMemo(
+    () => receipts.map((entry) => ({ item: entry.item, price: entry.price, qty: entry.qty, store: entry.store, day: entry.day })),
+    [receipts],
+  );
+  const pricing = usePricing(sheetId, extras, itemCategories);
+
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<Sort>('name');
   const [category, setCategory] = useState<string>('all');
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [receiptOpen, setReceiptOpen] = useState(false);
 
   const itemMap = useMemo(() => new Map(pricing.items.map((item) => [item.key, item])), [pricing.items]);
   const categories = useMemo(
@@ -50,13 +70,26 @@ export function PricingView({
     const copy = [...rows];
     if (sort === 'price') copy.sort((a, b) => b.price - a.price);
     else if (sort === 'bought') copy.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    else if (sort === 'dearer') copy.sort((a, b) => (b.changePct ?? -1) - (a.changePct ?? -1));
     else copy.sort((a, b) => a.name.localeCompare(b.name));
     return copy;
   }, [category, pricing.items, query, sort]);
 
+  const selected = selectedKey ? itemMap.get(selectedKey) ?? null : null;
+  const dearer = useMemo(
+    () => pricing.items.filter((item) => item.dearer).sort((a, b) => (b.changePct ?? 0) - (a.changePct ?? 0)),
+    [pricing.items],
+  );
+  const suggestions = useMemo(() => pricing.items.filter((item) => item.suggestion), [pricing.items]);
+  const other = pricing.items.filter((item) => item.category === 'Other/Misc' || item.category === 'Uncategorised');
+
   const total = basketTotal(lines, itemMap);
   const units = lines.reduce((sum, line) => sum + line.qty, 0);
   const edited = lines.filter((line) => line.price !== null).length;
+  const receiptObservations = pricing.items.reduce(
+    (sum, item) => sum + item.observations.filter((observation) => observation.source === 'receipt').length,
+    0,
+  );
 
   const status = (() => {
     if (pricing.phase === 'live') return `Live · ${relativeTime(pricing.fetchedAt)}`;
@@ -116,23 +149,48 @@ export function PricingView({
     logInfo('Exported the price list', `${visible.length} items as CSV`);
   }
 
+  function exportBasket() {
+    const header = ['Item', 'Qty', `Unit (${currency})`, `Line total (${currency})`];
+    const rows = lines.map((line) => {
+      const unit = unitPrice(line, itemMap);
+      return [line.name, String(line.qty), unit.toFixed(2), (unit * line.qty).toFixed(2)];
+    });
+    const csv = [header, ...rows]
+      .map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','))
+      .join('\r\n');
+    const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `spendlens-basket-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+    logInfo('Exported the basket', `${lines.length} lines as CSV`);
+  }
+
   return (
     <div className="space-y-4 sm:space-y-5">
       <Card
         title="What things cost"
         hint={`Every item in the “${pricing.tab}” tab with its usual price — the median of what you actually paid for it.`}
         action={
-          <button type="button" className="pill" onClick={() => void pricing.refresh()} disabled={pricing.loading}>
-            <RefreshCw size={12} className={pricing.loading ? 'spin' : ''} />
-            {status}
-          </button>
+          <div className="flex flex-wrap justify-end gap-2">
+            <button type="button" className="pill" onClick={() => setReceiptOpen(true)}>
+              <ScanLine size={12} />
+              Scan receipt
+            </button>
+            <button type="button" className="pill" onClick={() => void pricing.refresh()} disabled={pricing.loading}>
+              <RefreshCw size={12} className={pricing.loading ? 'spin' : ''} />
+              {status}
+            </button>
+          </div>
         }
       >
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <Figure label="Items" value={pricing.stats ? String(pricing.stats.items) : '—'} />
           <Figure label="Purchases read" value={pricing.stats ? String(pricing.stats.used) : '—'} />
           <Figure label="Categories" value={String(categories.length)} />
-          <Figure label="Rows skipped" value={pricing.stats ? String(pricing.stats.skipped) : '—'} />
+          <Figure label="From receipts" value={String(receiptObservations)} />
         </div>
 
         {pricing.error && (
@@ -141,6 +199,13 @@ export function PricingView({
             {pricing.items.length > 0
               ? ` Showing the saved list, ${relativeTime(pricing.fetchedAt)} old — nothing was replaced by a guess.`
               : ' Nothing is shown rather than a made-up price.'}
+          </p>
+        )}
+
+        {receipts.length > 0 && (
+          <p className="mt-3 text-[10.5px] leading-relaxed text-white/30">
+            {receipts.length} receipt line{receipts.length === 1 ? '' : 's'} added on this device are merged into the
+            prices and marked “receipt” in each item's history. They are not written to the sheet.
           </p>
         )}
       </Card>
@@ -169,21 +234,11 @@ export function PricingView({
                     </span>
 
                     <span className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        className="btn px-2 py-1"
-                        onClick={() => changeQty(line.key, -1)}
-                        aria-label={`One fewer ${line.name}`}
-                      >
+                      <button type="button" className="btn px-2 py-1" onClick={() => changeQty(line.key, -1)} aria-label={`One fewer ${line.name}`}>
                         <Minus size={12} />
                       </button>
                       <span className="tnum w-6 text-center text-[12.5px] text-white/80">{line.qty}</span>
-                      <button
-                        type="button"
-                        className="btn px-2 py-1"
-                        onClick={() => changeQty(line.key, 1)}
-                        aria-label={`One more ${line.name}`}
-                      >
+                      <button type="button" className="btn px-2 py-1" onClick={() => changeQty(line.key, 1)} aria-label={`One more ${line.name}`}>
                         <Plus size={12} />
                       </button>
                     </span>
@@ -225,7 +280,15 @@ export function PricingView({
                 {edited > 0 ? `${edited} price${edited === 1 ? '' : 's'} edited by you` : 'at the usual prices'}
               </p>
               <div className="ml-auto flex gap-2">
-                <button type="button" className="btn" onClick={() => setLines(lines.map((line) => ({ ...line, price: null })))} disabled={edited === 0}>
+                <button type="button" className="btn px-2.5" onClick={exportBasket} title="Export the basket as CSV">
+                  <Download size={13} />
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => setLines(lines.map((line) => ({ ...line, price: null })))}
+                  disabled={edited === 0}
+                >
                   <RotateCcw size={13} />
                   Reset prices
                 </button>
@@ -240,16 +303,183 @@ export function PricingView({
       </Card>
 
       <Card
+        title={selected ? `${selected.name} · price history` : 'Price history'}
+        hint={
+          selected
+            ? `${selected.count} purchase${selected.count === 1 ? '' : 's'} · usual ${money(selected.price, currency)} · every price in the log`
+            : 'Tap an item in the list to see every price it was bought at.'
+        }
+        action={
+          selected && selected.observations.length > 1 ? (
+            <span
+              className={`chip ${
+                selected.dearer
+                  ? 'border-rose-400/30 bg-rose-400/10 text-rose-200'
+                  : 'border-emerald-300/20 bg-emerald-300/5 text-emerald-200/80'
+              }`}
+            >
+              <TrendingUp size={11} />
+              {selected.changePct === null
+                ? 'no earlier price'
+                : `${selected.changePct > 0 ? '+' : ''}${percent(selected.changePct, 1)} last`}
+            </span>
+          ) : undefined
+        }
+      >
+        {!selected ? (
+          <Empty>Pick an item to see its prices over time, the shops it came from and whether it has crept up.</Empty>
+        ) : (
+          <div className="space-y-4">
+            <Columns
+              bars={selected.observations.map((observation, index) => ({
+                label: observation.day ? dayLabel(observation.day) : '—',
+                value: observation.price,
+                color: observation.source === 'receipt' ? '#67e8f9' : undefined,
+                title: `${observation.day ?? observation.raw} · ${money(observation.price, currency)} · ${observation.store || 'no shop'}${observation.source === 'receipt' ? ' · from a receipt' : ''} (${index + 1}/${selected.observations.length})`,
+              }))}
+              currency={currency}
+              height={140}
+            />
+
+            <div className="grid gap-3 sm:grid-cols-3">
+              <Figure label="Usual" value={money(selected.price, currency)} />
+              <Figure label="Lowest–highest" value={`${money(selected.min, currency)} – ${money(selected.max, currency)}`} />
+              <Figure
+                label="Cheapest shop"
+                value={selected.cheapest ? `${selected.cheapest.store || 'unknown'} · ${money(selected.cheapest.price, currency)}` : '—'}
+              />
+            </div>
+
+            <ul className="divide-y divide-white/5">
+              {[...selected.observations].reverse().map((observation, index) => (
+                <li key={`${observation.day}-${observation.price}-${index}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-[12px]">
+                  <span className="tnum w-[92px] shrink-0 text-white/45">
+                    {observation.day ? dayLabel(observation.day) : 'no date'}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-white/70">{observation.store || 'shop not recorded'}</span>
+                  <span
+                    className={`chip shrink-0 text-[9px] ${
+                      observation.source === 'receipt' ? 'border-cyan-300/25 text-cyan-100/80' : 'border-white/8 text-white/35'
+                    }`}
+                  >
+                    {observation.source}
+                  </span>
+                  <span className="tnum w-[86px] shrink-0 text-right font-medium text-white/85">
+                    {money(observation.price, currency)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+
+            <p className="text-[10.5px] leading-relaxed text-white/30">
+              Dates are read day-first (DD/MM/YYYY), the log's own convention — proven by its rows whose first number
+              is above 12 (13/02/2026, 25/01/2026). A row whose date cannot be read keeps its price but is not placed
+              on the timeline.
+            </p>
+          </div>
+        )}
+      </Card>
+
+      {dearer.length > 0 && (
+        <Card
+          title="What got dearer"
+          hint="Latest price at least 10% above the median of that item's earlier prices. Compared like for like, not inflation-adjusted."
+        >
+          <ul className="divide-y divide-white/5">
+            {dearer.slice(0, 8).map((item) => (
+              <li key={item.key}>
+                <button
+                  type="button"
+                  onClick={() => setSelectedKey(item.key)}
+                  className="row-hover flex w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-lg px-1.5 py-2.5 text-left"
+                >
+                  <Dot color={groceryColor(item.category)} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[12.5px] text-white/80">{item.name}</span>
+                    <span className="block text-[10.5px] text-white/35">
+                      usual {money(item.price, currency)} · last {item.latest ? money(item.latest.price, currency) : '—'}
+                      {item.latest?.store ? ` at ${item.latest.store}` : ''}
+                    </span>
+                  </span>
+                  <span className="chip shrink-0 border-rose-400/25 bg-rose-400/10 text-[10px] text-rose-200">
+                    +{percent(item.changePct ?? 0, 0)}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+
+      <Card
+        title="Categories"
+        hint={`${pricing.items.length - other.length} of ${pricing.items.length} items carry a category. The rest stay “Other/Misc” unless a keyword matches — a suggestion is offered, not applied.`}
+        action={
+          suggestions.length > 0 ? (
+            <button
+              type="button"
+              className="pill"
+              onClick={() => {
+                for (const item of suggestions) if (item.suggestion) onSetCategory(item.key, item.suggestion.category);
+                logInfo('Category suggestions applied', `${suggestions.length} items`);
+              }}
+            >
+              <Tags size={12} />
+              Apply all {suggestions.length}
+            </button>
+          ) : undefined
+        }
+      >
+        <div className="flex flex-wrap gap-2">
+          {GROCERY_CATEGORIES.map((name) => {
+            const count = pricing.items.filter((item) => item.category === name).length;
+            return (
+              <span key={name} className="chip">
+                <Dot color={groceryColor(name)} />
+                {name}
+                <span className="tnum text-white/40">{count}</span>
+              </span>
+            );
+          })}
+        </div>
+
+        {suggestions.length === 0 ? (
+          <p className="mt-3 text-[11.5px] text-white/35">
+            No item needs a category — every other row already has one, and none of the remaining names matched a
+            keyword.
+          </p>
+        ) : (
+          <ul className="mt-3 divide-y divide-white/5">
+            {suggestions.map((item) => (
+              <li key={item.key} className="flex flex-wrap items-center gap-x-2 gap-y-1 py-2 text-[12px]">
+                <span className="min-w-0 flex-1 truncate text-white/75">{item.name}</span>
+                <span className="chip shrink-0 text-[9.5px] text-white/35">“{item.suggestion?.matched}”</span>
+                <span className="shrink-0 text-white/25">→</span>
+                <button
+                  type="button"
+                  className="chip shrink-0 transition hover:border-white/25"
+                  onClick={() => item.suggestion && onSetCategory(item.key, item.suggestion.category)}
+                  title="Use this category on this device"
+                >
+                  <Dot color={groceryColor(item.suggestion?.category ?? 'Other/Misc')} />
+                  {item.suggestion?.category}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        <p className="mt-3 text-[10.5px] leading-relaxed text-white/30">
+          The sheet's own category is used whenever it has one; applying a suggestion stores it on this device only.
+        </p>
+      </Card>
+
+      <Card
         title="All items"
-        hint={`${visible.length} of ${pricing.items.length} item${pricing.items.length === 1 ? '' : 's'} · usual price is the median of the recorded purchases`}
+        hint={`${visible.length} of ${pricing.items.length} item${pricing.items.length === 1 ? '' : 's'} · tap a name for its history`}
         action={
           <div className="flex flex-wrap gap-2">
-            <select
-              value={sort}
-              onChange={(event) => setSort(event.target.value as Sort)}
-              className="field w-auto px-2 py-1.5 text-[12px]"
-              aria-label="Sort items"
-            >
+            <select value={sort} onChange={(event) => setSort(event.target.value as Sort)} className="field w-auto px-2 py-1.5 text-[12px]" aria-label="Sort items">
               {(Object.keys(SORT_LABEL) as Sort[]).map((option) => (
                 <option key={option} value={option}>
                   {SORT_LABEL[option]}
@@ -294,14 +524,14 @@ export function PricingView({
           </div>
         ) : (
           <div className="-mx-1 mt-3 overflow-x-auto">
-            <table className="w-full min-w-[660px] border-collapse text-[12px]">
+            <table className="w-full min-w-[700px] border-collapse text-[12px]">
               <thead>
                 <tr className="text-[9.5px] uppercase tracking-[0.11em] text-white/35">
                   <th className="px-2 py-2 text-left font-medium">Item</th>
                   <th className="px-2 py-2 text-right font-medium">Usual price</th>
                   <th className="px-2 py-2 text-right font-medium">Range</th>
                   <th className="px-2 py-2 text-right font-medium">Purchases</th>
-                  <th className="px-2 py-2 text-left font-medium">Shop</th>
+                  <th className="px-2 py-2 text-left font-medium">Cheapest</th>
                   <th className="px-2 py-2 text-left font-medium">Category</th>
                   <th className="px-2 py-2" />
                 </tr>
@@ -309,10 +539,18 @@ export function PricingView({
               <tbody>
                 {visible.map((item) => {
                   const inBasket = lines.find((line) => line.key === item.key);
+                  const active = item.key === selectedKey;
                   return (
-                    <tr key={item.key} className="border-t border-white/5">
+                    <tr key={item.key} className={`border-t border-white/5 ${active ? 'bg-violet-400/[0.07]' : ''}`}>
                       <td className="max-w-[220px] px-2 py-2">
-                        <span className="block truncate text-[12.5px] text-white/85">{item.name}</span>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedKey(item.key)}
+                          className="block w-full truncate text-left text-[12.5px] text-white/85 hover:text-white"
+                          title="Show this item's price history"
+                        >
+                          {item.name}
+                        </button>
                       </td>
                       <td className="tnum whitespace-nowrap px-2 py-2 text-right text-[12.5px] font-medium text-white/90">
                         {money(item.price, currency)}
@@ -320,12 +558,24 @@ export function PricingView({
                       <td className="tnum whitespace-nowrap px-2 py-2 text-right text-[11px] text-white/35">
                         {item.min === item.max ? '—' : `${item.min.toFixed(2)}–${item.max.toFixed(2)}`}
                       </td>
-                      <td className="tnum px-2 py-2 text-right text-[11.5px] text-white/45">{item.count}</td>
-                      <td className="max-w-[160px] px-2 py-2">
-                        <span className="block truncate text-[11.5px] text-white/50">{item.stores[0] ?? '—'}</span>
+                      <td className="tnum px-2 py-2 text-right text-[11.5px] text-white/45">
+                        {item.count}
+                        {item.changePct !== null && item.changePct !== 0 && (
+                          <span className={item.dearer ? 'ml-1 text-rose-200/80' : 'ml-1 text-emerald-200/60'}>
+                            {item.changePct > 0 ? '▲' : '▼'}
+                          </span>
+                        )}
+                      </td>
+                      <td className="max-w-[150px] px-2 py-2">
+                        <span className="block truncate text-[11px] text-white/45">
+                          {item.cheapest ? `${item.cheapest.store || 'unknown'} · ${money(item.cheapest.price, currency)}` : '—'}
+                        </span>
                       </td>
                       <td className="max-w-[170px] px-2 py-2">
-                        <span className="block truncate text-[11.5px] text-white/40">{item.category}</span>
+                        <span className="chip max-w-full" title={item.category}>
+                          <Dot color={groceryColor(item.category)} />
+                          <span className="truncate">{item.category}</span>
+                        </span>
                       </td>
                       <td className="px-2 py-2 text-right">
                         <button
@@ -348,10 +598,14 @@ export function PricingView({
       </Card>
 
       <p className="px-1 text-[11px] leading-relaxed text-white/25">
-        Prices are read from the “{pricing.tab}” tab and never typed in by the app: an item's usual price is the median
-        of its recorded purchases, with the lowest–highest and the count kept beside it, and a single purchase is shown
-        as one observation. A price you overwrite in the basket is marked as yours.
+        Prices come from the “{pricing.tab}” tab and from receipts you scan and confirm; the app never types a price
+        itself. An item's usual price is the median of its recorded purchases, with the lowest–highest and count beside
+        it, and a single purchase is shown as one observation. A price you overwrite in the basket is marked as yours.
       </p>
+
+      {receiptOpen && (
+        <ReceiptSheet currency={currency} onAdd={onAddReceipt} onClose={() => setReceiptOpen(false)} />
+      )}
     </div>
   );
 }
