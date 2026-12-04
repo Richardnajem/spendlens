@@ -24,6 +24,49 @@ export interface PriceObservation {
   source: 'sheet' | 'receipt';
 }
 
+/** A pack size read from an item's own name, e.g. "1.5L", "700G", "5Pcs". */
+export interface PackSize {
+  /** Normalised to kg, L or pieces. */
+  value: number;
+  unit: 'kg' | 'L' | 'pc';
+  /** The size as written on the name, for the screen. */
+  label: string;
+}
+
+const SIZE_UNITS: Array<{ re: string; unit: 'kg' | 'L' | 'pc'; factor: number }> = [
+  { re: 'kg|kgs|kilo|kilos|kilogram|kilograms', unit: 'kg', factor: 1 },
+  { re: 'g|gm|gms|gr|gram|grams', unit: 'kg', factor: 0.001 },
+  { re: 'l|ltr|ltrs|litre|litres|liter|liters', unit: 'L', factor: 1 },
+  { re: 'ml|mls', unit: 'L', factor: 0.001 },
+  { re: 'pcs|pc|piece|pieces', unit: 'pc', factor: 1 },
+];
+
+/**
+ * Reads the size off the item name — the only place the price log records it.
+ * "PEPSI 1.5L" is 1.5 L, "AL MARAI MILK 1L" is 1 L, "700G" is 0.7 kg. A name
+ * with no size returns null and the screen shows no unit price rather than a
+ * made-up one.
+ */
+export function parsePackSize(name: string): PackSize | null {
+  const text = name.replace(/,/g, '.');
+  for (const { re, unit, factor } of SIZE_UNITS) {
+    const match = new RegExp(`(\\d+(?:\\.\\d+)?)\\s*(?:${re})\\b`, 'i').exec(text);
+    if (!match) continue;
+    const amount = Number(match[1]);
+    if (!Number.isFinite(amount) || amount <= 0) continue;
+    const value = amount * factor;
+    return { value, unit, label: match[0].trim() };
+  }
+  // "Kgs" on its own is one kilogram; "5Pcs" is already covered above.
+  if (/\bkgs?\b/i.test(text)) return { value: 1, unit: 'kg', label: '1 kg' };
+  return null;
+}
+
+export function unitSuffix(unit: 'kg' | 'L' | 'pc'): string {
+  if (unit === 'pc') return 'each';
+  return `per ${unit}`;
+}
+
 export interface PriceItem {
   key: string;
   name: string;
@@ -43,6 +86,12 @@ export interface PriceItem {
   /** Latest price at least 10% above the earlier median. */
   dearer: boolean;
   cheapest: { store: string; price: number } | null;
+  /** The size parsed from the name, or null when it does not say. */
+  size: PackSize | null;
+  /** Usual price per kg / L / piece; null when the size is unknown. */
+  unitPrice: number | null;
+  /** Cheapest shop measured per unit rather than per pack. */
+  cheapestUnit: { store: string; price: number } | null;
   /** A keyword opinion while the item sits in Other/Misc. */
   suggestion: { category: GroceryCategory; matched: string } | null;
 }
@@ -190,10 +239,12 @@ export function buildPricingItems(
         null,
       );
       const category = overrides[key] || mostCommon(item.categories) || 'Uncategorised';
+      const size = parsePackSize(item.name);
+      const usual = median(item.prices);
       return {
         key,
         name: item.name,
-        price: median(item.prices),
+        price: usual,
         min: Math.min(...item.prices),
         max: Math.max(...item.prices),
         count: item.prices.length,
@@ -205,6 +256,9 @@ export function buildPricingItems(
         changePct,
         dearer: changePct !== null && changePct >= 0.1,
         cheapest: cheapest?.store ? { store: cheapest.store, price: cheapest.price } : null,
+        size,
+        unitPrice: size ? usual / size.value : null,
+        cheapestUnit: size && cheapest?.store ? { store: cheapest.store, price: cheapest.price / size.value } : null,
         suggestion: category === 'Other/Misc' || category === 'Uncategorised' ? suggestItemCategory(item.name) : null,
       };
     })

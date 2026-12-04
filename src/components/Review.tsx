@@ -4,6 +4,8 @@ import type { Analysis } from '../lib/analytics';
 import type { SpendLedger } from '../lib/useSpend';
 import type { CapturedTxn } from '../lib/types';
 import { findDuplicates, statementRepeats } from '../lib/review';
+import { CATEGORIES } from '../lib/catalog';
+import type { CategoryId } from '../lib/types';
 import { dayLabel, money, relativeTime } from '../lib/format';
 import { Card, Dot, Empty } from './ui';
 
@@ -17,6 +19,7 @@ export function Review({
   onRemoveCapture,
   onPushCaptures,
   canPush,
+  onCategoriseMany,
 }: {
   ledger: SpendLedger;
   analysis: Analysis;
@@ -27,8 +30,11 @@ export function Review({
   onRemoveCapture: (id: string) => void;
   onPushCaptures: () => void;
   canPush: boolean;
+  onCategoriseMany: (keys: string[], category: CategoryId) => void;
 }) {
   const [showAllSheetOnly, setShowAllSheetOnly] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [bulkCategory, setBulkCategory] = useState<CategoryId>('dining');
   const duplicates = useMemo(() => findDuplicates(ledger.transactions), [ledger.transactions]);
   const repeats = useMemo(() => statementRepeats(ledger.transactions), [ledger.transactions]);
   const sheetOnly = ledger.reconciliation.sheetOnly;
@@ -168,24 +174,88 @@ export function Review({
       </Card>
 
       <div className="grid gap-4 sm:gap-5 xl:grid-cols-2">
-        <Card title="Needs a category" hint="Assign one and every row from that merchant follows.">
+        <Card
+          title="Needs a category"
+          hint="Assign one and every row from that merchant follows. Tick several to give them the same category at once."
+          action={
+            analysis.uncategorised.length > 0 ? (
+              <button
+                type="button"
+                className="pill"
+                onClick={() =>
+                  setPicked((previous) =>
+                    previous.length === analysis.uncategorised.length
+                      ? []
+                      : analysis.uncategorised.map((merchant) => merchant.key),
+                  )
+                }
+              >
+                {picked.length === analysis.uncategorised.length ? 'Clear' : 'Select all'}
+              </button>
+            ) : undefined
+          }
+        >
           {analysis.uncategorised.length === 0 ? (
             <p className="text-[12.5px] text-white/40">Everything is sorted.</p>
           ) : (
-            <ul className="divide-y divide-white/5">
-              {analysis.uncategorised.map((merchant) => (
-                <li key={merchant.key}>
+            <>
+              <ul className="divide-y divide-white/5">
+                {analysis.uncategorised.map((merchant) => (
+                  <li key={merchant.key} className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      className="shrink-0"
+                      checked={picked.includes(merchant.key)}
+                      onChange={(event) =>
+                        setPicked((previous) =>
+                          event.target.checked
+                            ? [...previous, merchant.key]
+                            : previous.filter((key) => key !== merchant.key),
+                        )
+                      }
+                      aria-label={`Select ${merchant.name}`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => onCategorise(merchant.key)}
+                      className="row-hover flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg px-1.5 py-2 text-left"
+                    >
+                      <span className="truncate text-[12.5px] text-white/75">{merchant.name}</span>
+                      <span className="tnum shrink-0 text-[11.5px] text-white/40">{money(merchant.total, currency)}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+
+              {picked.length > 0 && (
+                <div className="mt-3 flex flex-wrap items-end gap-2 border-t border-white/8 pt-3">
+                  <label className="min-w-0 flex-1">
+                    <span className="field-label">{picked.length} merchant{picked.length === 1 ? '' : 's'} → one category</span>
+                    <select
+                      className="field"
+                      value={bulkCategory}
+                      onChange={(event) => setBulkCategory(event.target.value as CategoryId)}
+                    >
+                      {CATEGORIES.map((category) => (
+                        <option key={category.id} value={category.id}>
+                          {category.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                   <button
                     type="button"
-                    onClick={() => onCategorise(merchant.key)}
-                    className="row-hover flex w-full items-center justify-between gap-2 rounded-lg px-1.5 py-2 text-left"
+                    className="btn btn-primary"
+                    onClick={() => {
+                      onCategoriseMany(picked, bulkCategory);
+                      setPicked([]);
+                    }}
                   >
-                    <span className="truncate text-[12.5px] text-white/75">{merchant.name}</span>
-                    <span className="tnum shrink-0 text-[11.5px] text-white/40">{money(merchant.total, currency)}</span>
+                    Apply to {picked.length}
                   </button>
-                </li>
-              ))}
-            </ul>
+                </div>
+              )}
+            </>
           )}
         </Card>
 

@@ -21,12 +21,12 @@ export function Card({
   return (
     <section className={`glass rise ${tint ? 'glass-tint' : ''} ${className}`} style={style}>
       {(title || action) && (
-        <header className="flex items-start justify-between gap-3 px-5 pt-5">
-          <div className="min-w-0">
+        <header className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2 px-5 pt-5">
+          <div className="min-w-0 flex-1 basis-[min(100%,12rem)]">
             {title && <h2 className="eyebrow">{title}</h2>}
             {hint && <p className="mt-1.5 text-[13px] leading-snug text-white/45">{hint}</p>}
           </div>
-          {action && <div className="shrink-0">{action}</div>}
+          {action && <div className="flex max-w-full flex-wrap items-center gap-2">{action}</div>}
         </header>
       )}
       <div className="px-5 pb-5 pt-4">{children}</div>

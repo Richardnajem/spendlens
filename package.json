@@ -1,7 +1,7 @@
 {
   "name": "spendlens",
   "private": true,
-  "version": "0.1.6",
+  "version": "0.2.0",
   "type": "module",
   "description": "SpendLens — live spending analysis for a Google Sheet ledger: categorises every merchant, explains the pattern, and runs on web, Android APK and Electron.",
   "main": "electron/main.cjs",
@@ -16,7 +16,10 @@
     "electron:dev": "node scripts/electron-dev.mjs",
     "electron:build": "npm run build && electron-builder --win nsis portable",
     "cap:sync": "npm run build && npx cap sync",
-    "cap:android": "npm run build && npx cap sync android && node scripts/build-android.cjs"
+    "cap:android": "npm run build && npx cap sync android && node scripts/build-android.cjs",
+    "ocr:assets": "node scripts/copy-ocr.mjs",
+    "prebuild": "node scripts/copy-ocr.mjs",
+    "test": "vitest run"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.2",
@@ -39,7 +42,8 @@
     "pdfjs-dist": "^6.5.438",
     "tailwindcss": "^4.3.5",
     "typescript": "~6.0.3",
-    "vite": "^8.3.8"
+    "vite": "^8.3.8",
+    "vitest": "^3.2.7"
   },
   "build": {
     "appId": "com.richard.spendlens",
@@ -66,6 +70,9 @@
     },
     "portable": {
       "artifactName": "SpendLens-Portable-${version}.${ext}"
-    }
+    },
+    "asarUnpack": [
+      "dist/ocr/**"
+    ]
   }
 }

@@ -24,6 +24,14 @@ export interface ParsedReceipt {
   warnings: string[];
 }
 
+/** Which copy of the engine actually read the photo. */
+export type OcrEngine = 'local' | 'cdn';
+
+export interface OcrResult {
+  text: string;
+  engine: OcrEngine;
+}
+
 const SKIP =
   /\bTOTAL\b|\bSUBTOTAL\b|\bSUB TOTAL\b|\bVAT\b|\bTAX\b|\bCHANGE\b|\bCASH\b|\bCARD\b|\bBALANCE\b|\bTHANK\b|\bINVOICE\b|\bRECEIPT\b|\bTEL\b|\bPHONE\b|\bTRN\b|\bDISCOUNT\b|\bSAVINGS?\b|\bPOINTS?\b|\bLOYALTY\b|\bAPPROVED\b|\bDEBIT\b|\bCREDIT\b|\bAUTH\b|\bTERMINAL\b|\bMERCHANT\b|\bCUSTOMER\b|\bCOPY\b|\bVISA\b|\bMASTERCARD\b/i;
 
@@ -58,7 +66,18 @@ export function parseReceiptDay(text: string): string | null {
 
 /** "BREAD 12.50", "2 x 3.50 BREAD 7.00", "MILK 1L ........ 7.25" */
 function priceTail(line: string): { name: string; price: number; qty: number } | null {
-  const cleaned = line.replace(/[*|_]+/g, ' ').replace(/\s+/g, ' ').trim();
+  let cleaned = line.replace(/[*|_]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+  // Some tills print the quantity first: "2 x 3.50 BREAD 7.00".
+  let leadingQty: number | null = null;
+  let leadingPrice: number | null = null;
+  const leading = /^(\d{1,2})\s*[xX@*]\s*(\d{1,5}[.,]\d{2})\s+/.exec(cleaned);
+  if (leading) {
+    leadingQty = Number(leading[1]);
+    leadingPrice = Number(leading[2].replace(',', '.'));
+    cleaned = cleaned.slice(leading[0].length);
+  }
+
   const tail = /(\d{1,5}[.,]\d{2})\s*[A-Z]{0,3}\s*$/.exec(cleaned);
   if (!tail) return null;
 
@@ -66,12 +85,12 @@ function priceTail(line: string): { name: string; price: number; qty: number } |
   if (!Number.isFinite(total) || total <= 0 || total > 5000) return null;
 
   let name = cleaned.slice(0, tail.index).replace(/[.\s:_-]+$/, '').trim();
-  let qty = 1;
-  let price = total;
+  let qty = leadingQty ?? 1;
+  let price = leadingPrice ?? total;
 
   const multiplied = /(\d{1,2})\s*[xX*]\s*(\d{1,5}[.,]\d{2})\s*$/.exec(name);
   const at = /(\d{1,2})\s*@\s*(\d{1,5}[.,]\d{2})\s*$/.exec(name);
-  const pair = multiplied ?? at;
+  const pair = leadingQty !== null ? null : (multiplied ?? at);
   if (pair) {
     qty = Number(pair[1]);
     price = Number(pair[2].replace(',', '.'));
@@ -135,33 +154,51 @@ export function parseReceiptText(text: string): ParsedReceipt {
   return { store, day, lines, total, warnings };
 }
 
+/** Where the bundled engine lives: `public/ocr/` ships with the app. */
+function localAssetBase(): string {
+  return new URL(`${import.meta.env.BASE_URL}ocr/`, document.baseURI).href;
+}
+
 /**
- * Runs OCR. tesseract.js downloads its worker, wasm core and the English model
- * (a few MB) the first time it is used, so this can fail offline — the error is
- * returned in plain words rather than an empty result.
+ * Runs OCR. The engine (worker, wasm core, English model) is bundled in
+ * `public/ocr/`, so this works with no connection — a photo can be read in a
+ * shop basement. If those files are missing (an old build, a stripped publish)
+ * it falls back to the tesseract.js CDN, and the result says which one ran so
+ * the screen never claims to have been offline when it was not.
  */
 export async function readReceiptImage(
   file: File,
   onProgress: (fraction: number, label: string) => void,
-): Promise<string> {
+): Promise<OcrResult> {
   const { createWorker } = await import('tesseract.js');
-  let worker: Awaited<ReturnType<typeof createWorker>> | null = null;
-  try {
-    worker = await createWorker('eng', 1, {
-      logger: (message: { status?: string; progress?: number }) => {
-        if (message.status) onProgress(Math.max(0, Math.min(1, message.progress ?? 0)), message.status);
-      },
-    });
-    const { data } = await worker.recognize(file);
-    return data.text ?? '';
-  } catch (cause) {
-    const message = cause instanceof Error ? cause.message : String(cause);
-    throw new Error(
-      /fetch|network|Failed to load|importScripts/i.test(message)
-        ? `The OCR engine could not start — it downloads its English model on first use (~5 MB). Check the connection and try again. (${message})`
-        : `The receipt could not be read: ${message}`,
-    );
-  } finally {
-    await worker?.terminate();
+  const base = localAssetBase();
+  const logger = (message: { status?: string; progress?: number }) => {
+    if (message.status) onProgress(Math.max(0, Math.min(1, message.progress ?? 0)), message.status);
+  };
+
+  const attempts: Array<{ engine: OcrEngine; options: Record<string, unknown> }> = [
+    { engine: 'local', options: { workerPath: `${base}worker.min.js`, corePath: base, langPath: base, gzip: false } },
+    { engine: 'cdn', options: {} },
+  ];
+
+  let lastMessage = '';
+  for (const attempt of attempts) {
+    let worker: Awaited<ReturnType<typeof createWorker>> | null = null;
+    try {
+      onProgress(0.02, attempt.engine === 'local' ? 'starting the bundled engine' : 'starting the engine');
+      worker = await createWorker('eng', 1, { ...attempt.options, logger });
+      const { data } = await worker.recognize(file);
+      return { text: data.text ?? '', engine: attempt.engine };
+    } catch (cause) {
+      lastMessage = cause instanceof Error ? cause.message : String(cause);
+    } finally {
+      await worker?.terminate().catch(() => undefined);
+    }
   }
+
+  throw new Error(
+    /fetch|network|Failed to load|importScripts/i.test(lastMessage)
+      ? `The OCR engine could not start on this device, and the online copy of it could not be reached either. Check the connection and try again. (${lastMessage})`
+      : `The receipt could not be read: ${lastMessage}`,
+  );
 }

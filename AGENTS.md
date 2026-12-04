@@ -55,7 +55,14 @@ Sheet rows outside coverage are counted normally. Nothing is counted twice.
 | Pricing: the grocery price log → every item and its usual price, basket, edited prices | `src/lib/pricing.ts` → `src/components/PricingView.tsx` (read by `src/lib/usePricing.ts`) |
 | Which tab holds the grocery price log | `sheet.json` → `pricingTab` (`Grocery_Items`) read through `PRICING_TAB` in `src/lib/sheet-config.ts` |
 | Receipt OCR (photo → text → proposed lines, all editable) | `src/lib/receipt.ts` → `src/components/ReceiptSheet.tsx` |
+| Offline OCR engine (worker + wasm core + English model, copied at build) | `scripts/copy-ocr.mjs` → `public/ocr/` (generated, git-ignored) |
 | Price history per item, change detection, keyword categories for items | `src/lib/pricing.ts`, `src/lib/item-catalog.ts` |
+| Per-unit prices (AED per kg / L / each, read from the item name) | `parsePackSize` in `src/lib/pricing.ts` |
+| Receipt ↔ card-row match, scanned receipt list | `src/lib/receipt-match.ts` → `PricingView.tsx` |
+| Watch list (`spendlens:pricing-watch`) | `src/lib/storage.ts` → Pricing ★ / “Watching” |
+| Plan screen: income, budgets, pacing, what-if, last month | `src/components/PlanView.tsx` |
+| PIN lock (a SHA-256 of the digits, not encryption) | `src/lib/storage.ts` → `src/components/LockScreen.tsx` |
+| Unit tests for the money maths | `src/lib/__tests__/*.test.ts` (`npm test`) |
 | Optional income → "left after net spend" (Settings) | `settings.monthlyIncome` in `src/lib/types.ts`, shown in `src/components/Overview.tsx` |
 | Update check against GitHub releases (never installs) | `src/lib/updates.ts` → Settings ▸ Updates |
 | Windows dev launcher (`dev.bat`, `dev.bat electron`) | `dev.bat` |
@@ -88,7 +95,14 @@ Sheet rows outside coverage are counted normally. Nothing is counted twice.
 - **Repeats are kept.** Two identical statement rows stay two rows and are shown
   in Review — only a person can decide a repeat was an error.
 - **OCR proposes, the user confirms.** The receipt reader (tesseract.js, English) lists every line it extracted with an editable name, quantity and price, prints the text it read, and flags a receipt whose lines do not add up to its printed total. Nothing OCR'd reaches the totals until a person ticks it and presses Add.
-- **A scanned receipt is local, and marked as such.** Receipt lines live in `spendlens:receipts` on the device (not written to the sheet) and every observation they add is labelled “receipt” in the item's history.
+- **A scanned receipt is local, and marked as such.** Receipt lines live in `spendlens:receipts` on the device (not written to the sheet) and every observation they add is labelled “receipt” in the item's history. Pricing ▸ Scanned receipts ▸ Send to sheet appends them to `Grocery_Items` through the Apps Script endpoint, and nothing else does.
+- **Offline first, said out loud.** The OCR engine ships inside the app (`public/ocr/`, ~24 MB: worker, wasm core, English model), so the reader works with no connection; if those files are missing it falls back to the tesseract.js CDN and the sheet says which engine read the photo.
+- **A unit price needs a size in the name.** “1.5L”, “700G”, “5Pcs” become AED per L / kg / each; an item whose name has no size shows no unit price rather than one derived from a guess.
+- **A receipt is evidenced by a card row, not assumed.** A scan is matched to a purchase within three days whose amount equals its total; anything else reads “no card row matches” and is still listed.
+- **A watch price is your line, not a valuation.** A starred item alerts at the price you typed (or at 10% above its usual when you typed none); it never claims to know what the item should cost.
+- **What-if stays hypothetical.** Plan's sliders compute a saving from this month's spend and change no row, no budget and no stored figure; the label says so.
+- **Carry-over is never applied silently.** Last month's surplus is listed, but the budget you set is the budget for every month.
+- **The PIN is a lock, not encryption.** It hashes the digits (SHA-256, salted) and gates the UI on this device; the rows behind it are not encrypted, and Settings can remove it.
 - **A usual price is what you paid, not a catalogue price.** Pricing reads the `Grocery_Items` tab (Date | Item | Store | Price | Category, no header row) and shows each item's median price with its purchase count and min–max; a single purchase is labelled as one observation, a row that does not parse is counted and skipped rather than guessed, and a price you type over in the basket is marked as yours until “Reset prices”.
 - **A cadence is not a promise.** "Next up" lists only repeat charges whose expected date is still ahead of the last row; one whose expected date already passed inside the statements is reported as a broken cadence, never as "overdue".
 - **Income is typed, not inferred.** The optional monthly income is used only to show what is left after net spend, and the card says the figure was entered in Settings.
@@ -104,6 +118,10 @@ Sheet rows outside coverage are counted normally. Nothing is counted twice.
 
 ## Run / verify
 
+`release.bat` does a full release in one go: bump → `npm run build` →
+`npm run electron:build` → `cap sync` + debug APK → commit + push to `main`.
+`--check` runs a preflight only; `--help` lists the flags.
+
 ```bash
 dev.bat                  # Windows launcher: checks node, frees 5183, opens the browser
 npm run dev              # web on http://127.0.0.1:5183
@@ -113,10 +131,14 @@ npm run snapshot         # refresh src/data/snapshot.json from the sheet
 npm run electron:dev     # Vite + Electron window (hot reload)
 npm run electron         # build, then run the packaged-style desktop app
 npm run electron:build   # release/SpendLens-Setup-<version>.exe + Portable
-npm run cap:android      # build + cap sync + debug APK
+npm run cap:android      # build + cap sync + debug APK (now ~15 MB: the OCR engine ships inside)
+npm run ocr:assets       # re-copy public/ocr without a full build
+npm test                 # vitest: the money maths
 ```
 
-The receipt reader pulls tesseract.js from the bundle but its worker, wasm core and English model come from the tesseract.js CDN the first time a receipt is read (~5 MB). Offline the screen says the engine could not start instead of returning an empty read; the rest of the app works without it.
+`npm run build` runs `scripts/copy-ocr.mjs` first (`prebuild`): it copies the tesseract worker, three wasm core variants and `eng.traineddata` from the installed packages and the model beside the project into `public/ocr/` (~24 MB), which is git-ignored. That is what makes receipt reading work offline; without those files the app falls back to the tesseract.js CDN and says which engine ran. `npm test` runs the vitest suite over the money maths (receipt parsing, median/price history, pack sizes, budget pacing, receipt matching).
+
+`npm run electron:build` is slow now that the bundle carries the OCR assets (~26 MB `dist/`) — run it with a generous timeout rather than assuming a hang.
 
 APK output: `android/app/build/outputs/apk/debug/app-debug.apk`, copied to
 `SpendLens-<version>-debug.apk` in the project root. The `cap:android` script runs

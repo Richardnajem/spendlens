@@ -16,6 +16,8 @@ const TOKEN = 'CHANGE-ME-TO-A-LONG-RANDOM-STRING';
 const LEDGER_SHEET = 'Ledger';
 /** Where the profile lives; created and hidden on first push. */
 const PROFILE_SHEET = '_spendlens_profile';
+/** The grocery price log: Date | Item | Store | Price | Category, no header row. */
+const PRICING_SHEET = 'Grocery_Items';
 
 function doGet(e) {
   const params = (e && e.parameter) || {};
@@ -52,6 +54,7 @@ function doPost(e) {
 
   try {
     if (body.action === 'append') return appendRows(body.rows || []);
+    if (body.action === 'pricingAppend') return appendPrices(body.rows || []);
     if (body.action === 'profilePut') return putProfile(body.profile || {});
     if (body.action === 'profileGet') return getProfile();
     return json({ ok: false, error: 'Unknown action "' + body.action + '".' });
@@ -73,6 +76,24 @@ function appendRows(rows) {
   // Newest first, like the rest of the tab: insert right under the header.
   sheet.insertRowsAfter(1, values.length);
   sheet.getRange(2, 1, values.length, 4).setValues(values);
+  return json({ ok: true, appended: values.length });
+}
+
+/**
+ * Receipt lines the user confirmed in the app. Each becomes one row at the
+ * bottom of the price log, in the tab's own five columns.
+ */
+function appendPrices(rows) {
+  const sheet = SpreadsheetApp.getActive().getSheetByName(PRICING_SHEET);
+  if (!sheet) return json({ ok: false, error: 'No tab named "' + PRICING_SHEET + '".' });
+  if (!rows.length) return json({ ok: true, appended: 0 });
+
+  const values = rows.map(function (row) {
+    const price = Number(row.price);
+    return [row.date || '', row.item || '', row.store || '', isFinite(price) ? price : '', row.category || ''];
+  });
+
+  sheet.getRange(sheet.getLastRow() + 1, 1, values.length, 5).setValues(values);
   return json({ ok: true, appended: values.length });
 }
 

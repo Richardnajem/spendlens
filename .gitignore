@@ -15,3 +15,6 @@ src/data/snapshot.json
 *.tsbuildinfo
 screenshot-*.png
 android/app/src/main/assets/
+
+# generated at build time: ~25 MB of OCR binaries (scripts/copy-ocr.mjs)
+public/ocr/

@@ -52,21 +52,39 @@ export async function appendTransactions(cfg: ProxyCfg, rows: CapturedTxn[]): Pr
   return result.appended ?? rows.length;
 }
 
+/**
+ * Writes confirmed receipt lines into the grocery price log, one row per line —
+ * Date | Item | Store | Price | Category, the tab's own order and no header.
+ */
+export async function appendPrices(
+  cfg: ProxyCfg,
+  rows: Array<{ day: string | null; item: string; store: string; price: number; category: string }>,
+): Promise<number> {
+  const result = await post<{ appended?: number }>(cfg, {
+    action: 'pricingAppend',
+    rows: rows.map((row) => ({
+      date: row.day ?? '',
+      item: row.item,
+      store: row.store,
+      price: row.price,
+      category: row.category,
+    })),
+  });
+  return result.appended ?? rows.length;
+}
+
 export async function pushProfile(
   cfg: ProxyCfg,
-  profile: { overrides: Overrides; aliases: Record<string, string>; rules: CustomRule[] },
+  profile: Record<string, unknown> & { overrides: Overrides; aliases: Record<string, string>; rules: CustomRule[] },
 ): Promise<void> {
   await post(cfg, { action: 'profilePut', profile });
 }
 
-export async function pullProfile(cfg: ProxyCfg): Promise<{
-  overrides?: Overrides;
-  aliases?: Record<string, string>;
-  rules?: CustomRule[];
-}> {
-  const result = await post<{ profile?: { overrides?: Overrides; aliases?: Record<string, string>; rules?: CustomRule[] } }>(
-    cfg,
-    { action: 'profileGet' },
-  );
+export async function pullProfile(
+  cfg: ProxyCfg,
+): Promise<{ overrides?: Overrides; aliases?: Record<string, string>; rules?: CustomRule[] }> {
+  const result = await post<{
+    profile?: { overrides?: Overrides; aliases?: Record<string, string>; rules?: CustomRule[] };
+  }>(cfg, { action: 'profileGet' });
   return result.profile ?? {};
 }

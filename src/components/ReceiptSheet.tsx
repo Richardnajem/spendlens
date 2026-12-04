@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ScanLine, Trash2, X } from 'lucide-react';
-import { parseReceiptText, readReceiptImage, type ParsedReceipt } from '../lib/receipt';
+import { parseReceiptText, readReceiptImage, type OcrEngine, type ParsedReceipt } from '../lib/receipt';
 import { money } from '../lib/format';
 import { error as logError, info as logInfo } from '../lib/logger';
 import type { StoredReceiptEntry } from '../lib/storage';
@@ -33,6 +33,7 @@ export function ReceiptSheet({
   const [day, setDay] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [showText, setShowText] = useState(false);
+  const [engine, setEngine] = useState<OcrEngine | null>(null);
 
   function pick(next: File | null) {
     setFile(next);
@@ -50,10 +51,12 @@ export function ReceiptSheet({
     setError(null);
     setProgress(0);
     try {
-      const text = await readReceiptImage(file, (fraction, label) => {
+      const read = await readReceiptImage(file, (fraction, label) => {
         setProgress(fraction);
         setStep(label);
       });
+      const text = read.text;
+      setEngine(read.engine);
       const result = parseReceiptText(text);
       setRawText(text);
       setParsed(result);
@@ -61,7 +64,10 @@ export function ReceiptSheet({
       setStore(result.store ?? '');
       setDay(result.day ?? '');
       setPhase('ready');
-      logInfo('Receipt read', `${result.lines.length} priced lines found`);
+      logInfo(
+        'Receipt read',
+        `${result.lines.length} priced lines found · ${read.engine === 'local' ? 'bundled engine, no connection used' : 'online engine'}`,
+      );
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
       setError(message);
@@ -155,6 +161,15 @@ export function ReceiptSheet({
           </button>
         </div>
 
+        <p className="mt-2 text-[10.5px] leading-relaxed text-white/30">
+          The reader ships with the app, so it works with no connection.{' '}
+          {engine === 'local'
+            ? 'This one was read by the bundled engine.'
+            : engine === 'cdn'
+              ? 'The bundled engine could not start here, so the online one was used.'
+              : 'If its files are missing, it falls back to an online copy and says so here.'}
+        </p>
+
         {error && (
           <p className="mt-3 rounded-xl border border-amber-300/25 bg-amber-300/10 px-3 py-2 text-[12px] text-amber-100">{error}</p>
         )}
@@ -245,7 +260,7 @@ export function ReceiptSheet({
 
             <div className="mt-3 flex items-center justify-between gap-2">
               <p className="text-[10.5px] leading-relaxed text-white/30">
-                Added to this device's price log, not written to the sheet.
+                Added to this device's price log · Pricing can send them to the sheet.
               </p>
               <button type="button" className="btn btn-primary" onClick={add}>
                 Add {rows.filter((row) => row.selected).length} to Pricing

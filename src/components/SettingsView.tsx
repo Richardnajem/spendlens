@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { CheckCircle2, Download, RefreshCw, ScrollText, Trash2, Upload } from 'lucide-react';
 import type { SpendState } from '../lib/useSpend';
 import { parseSheetInput } from '../lib/sheet';
-import { clearCache, exportProfile, importProfile } from '../lib/storage';
+import { clearCache, exportProfile, importProfile, type LockConfig } from '../lib/storage';
 import { getLogs, error as logError, info as logInfo } from '../lib/logger';
 import { DEFAULT_SHEET } from '../lib/sheet-config';
 import { appendTransactions, pullProfile, pushProfile } from '../lib/proxy';
@@ -25,11 +25,17 @@ export function SettingsView({
   onOpenLogs,
   logsVersion,
   merchants,
+  lock,
+  onSetPin,
+  onRemovePin,
 }: {
   spend: SpendState;
   onOpenLogs: () => void;
   logsVersion: number;
   merchants: Array<{ key: string; name: string; count: number }>;
+  lock: LockConfig | null;
+  onSetPin: (pin: string) => Promise<void>;
+  onRemovePin: () => void;
 }) {
   const { settings, updateSettings, ledger, source, fetchedAt, phase, syncing, refresh, overrides, clearOverrides } =
     spend;
@@ -48,6 +54,9 @@ export function SettingsView({
   const [formError, setFormError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [updateTokenInput, setUpdateTokenInput] = useState(settings.updateToken ?? '');
+  const [pinDraft, setPinDraft] = useState('');
+  const [pinConfirm, setPinConfirm] = useState('');
+  const [pinNote, setPinNote] = useState<string | null>(null);
   const [update, setUpdate] = useState<UpdateResult | null>(null);
   const [checking, setChecking] = useState(false);
 
@@ -89,7 +98,7 @@ export function SettingsView({
     link.download = `spendlens-profile-${new Date().toISOString().slice(0, 10)}.json`;
     link.click();
     URL.revokeObjectURL(url);
-    logInfo('Exported the profile', 'Categories, merges, rules and budgets.');
+    logInfo('Exported the profile', 'Categories, merges, rules, budgets, income, receipt lines, grocery categories, basket and watch list.');
   }
 
   async function uploadProfile(file: File) {
@@ -548,8 +557,74 @@ export function SettingsView({
       </Card>
 
       <Card
+        title="App lock"
+        hint="A PIN asks for four to eight digits each time the app opens on this device. It keeps a casual look out — it is not encryption."
+        action={lock ? <span className="chip border-emerald-300/25 bg-emerald-300/10 text-emerald-100">on</span> : <span className="chip">off</span>}
+      >
+        {lock ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="min-w-0 flex-1 text-[12px] leading-snug text-white/50">
+              Set {relativeTime(lock.addedAt)}. The rows behind the PIN stay in plain storage on this device — the PIN
+              only keeps the app closed.
+            </p>
+            <button type="button" className="btn" onClick={onRemovePin}>
+              <Trash2 size={13} />
+              Remove the lock
+            </button>
+          </div>
+        ) : (
+          <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+            <label className="block">
+              <span className="field-label">PIN (4–8 digits)</span>
+              <input
+                className="field tnum"
+                type="password"
+                inputMode="numeric"
+                autoComplete="new-password"
+                maxLength={8}
+                value={pinDraft}
+                onChange={(event) => setPinDraft(event.target.value.replace(/\D/g, ''))}
+              />
+            </label>
+            <label className="block">
+              <span className="field-label">Again</span>
+              <input
+                className="field tnum"
+                type="password"
+                inputMode="numeric"
+                autoComplete="new-password"
+                maxLength={8}
+                value={pinConfirm}
+                onChange={(event) => setPinConfirm(event.target.value.replace(/\D/g, ''))}
+              />
+            </label>
+            <button
+              type="button"
+              className="btn btn-primary self-end"
+              disabled={pinDraft.length < 4 || pinDraft !== pinConfirm}
+              onClick={() => {
+                void (async () => {
+                  await onSetPin(pinDraft);
+                  setPinDraft('');
+                  setPinConfirm('');
+                  setPinNote('The lock is on. It will ask for this PIN when the app opens.');
+                  logInfo('App lock turned on', 'A PIN is now asked when the app opens');
+                })();
+              }}
+            >
+              Set PIN
+            </button>
+          </div>
+        )}
+        {pinDraft.length > 0 && pinDraft.length < 4 && (
+          <p className="mt-2 text-[11px] text-amber-100/80">A PIN needs at least four digits.</p>
+        )}
+        {pinNote && <p className="mt-2 text-[11.5px] text-emerald-200/80">{pinNote}</p>}
+      </Card>
+
+      <Card
         title="Move your setup"
-        hint="Categories, merges, rules and budgets as one file — for another device or a backup."
+        hint="Everything you have taught the app as one file — categories, merges, rules, budgets, income, scanned receipt lines, grocery categories, the basket and the watch list."
       >
         <div className="flex flex-wrap gap-2">
           <button type="button" className="btn" onClick={downloadProfile}>

@@ -11,6 +11,7 @@ import {
   SlidersHorizontal,
   ScrollText,
   Tags,
+  Target,
   TriangleAlert,
 } from 'lucide-react';
 import { useSpend } from './lib/useSpend';
@@ -20,7 +21,9 @@ import { findSubscriptions } from './lib/subscriptions';
 import { categoryOf } from './lib/parse';
 import { compact, monthLabel, relativeTime } from './lib/format';
 import { error as logError, errorCount, info as logInfo, subscribeLogs } from './lib/logger';
-import { appendTransactions } from './lib/proxy';
+import { appendPrices, appendTransactions } from './lib/proxy';
+import { PRICING_TAB } from './lib/sheet-config';
+import type { PriceItem } from './lib/pricing';
 import type { CategoryId } from './lib/types';
 import { Overview } from './components/Overview';
 import { Breakdown } from './components/Breakdown';
@@ -28,15 +31,25 @@ import { Activity } from './components/Activity';
 import { Review } from './components/Review';
 import { MonthlySheet } from './components/MonthlySheet';
 import { PricingView } from './components/PricingView';
+import { PlanView } from './components/PlanView';
+import { LockScreen } from './components/LockScreen';
 import {
+  hashPin,
   loadItemCategories,
+  loadLock,
   loadPricingBasket,
   loadReceipts,
+  loadWatch,
+  newPinSalt,
   saveItemCategories,
+  saveLock,
   savePricingBasket,
   saveReceipts,
+  saveWatch,
+  type LockConfig,
   type StoredBasketLine,
   type StoredReceiptEntry,
+  type WatchEntry,
 } from './lib/storage';
 import { ReportView } from './components/ReportView';
 import { CaptureSheet } from './components/CaptureSheet';
@@ -52,6 +65,7 @@ const NAV = [
   { id: 'activity', label: 'Activity', icon: ReceiptText },
   { id: 'review', label: 'Review', icon: ClipboardList },
   { id: 'pricing', label: 'Pricing', icon: Tags },
+  { id: 'plan', label: 'Plan', icon: Target },
   { id: 'settings', label: 'Settings', icon: SlidersHorizontal },
 ] as const;
 
@@ -64,6 +78,7 @@ const TITLES: Record<View, string> = {
   activity: 'Every payment',
   review: 'Reconcile & review',
   pricing: 'What things cost',
+  plan: 'The plan',
   settings: 'Settings',
 };
 
@@ -106,6 +121,15 @@ export default function App() {
   const [pricingLines, setPricingLines] = useState<StoredBasketLine[]>(() => loadPricingBasket());
   const [receipts, setReceipts] = useState<StoredReceiptEntry[]>(() => loadReceipts());
   const [itemCategories, setItemCategories] = useState<Record<string, string>>(() => loadItemCategories());
+  const [watchlist, setWatchlist] = useState<WatchEntry[]>(() => loadWatch());
+  const [lock, setLock] = useState<LockConfig | null>(() => loadLock());
+  const [unlocked, setUnlocked] = useState(() => {
+    try {
+      return sessionStorage.getItem('spendlens:unlocked') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [, setTick] = useState(0);
 
   function updateBasket(next: StoredBasketLine[]) {
@@ -129,6 +153,74 @@ export default function App() {
       saveItemCategories(next);
       return next;
     });
+  }
+
+  function toggleWatch(item: PriceItem) {
+    setWatchlist((previous) => {
+      const exists = previous.some((entry) => entry.key === item.key);
+      const next = exists
+        ? previous.filter((entry) => entry.key !== item.key)
+        : [{ key: item.key, name: item.name, max: null, addedAt: Date.now() }, ...previous];
+      saveWatch(next);
+      logInfo(exists ? 'Stopped watching an item' : 'Watching an item', item.name);
+      return next;
+    });
+  }
+
+  function setWatchMax(key: string, max: number | null) {
+    setWatchlist((previous) => {
+      const next = previous.map((entry) => (entry.key === key ? { ...entry, max } : entry));
+      saveWatch(next);
+      return next;
+    });
+  }
+
+  function categoriseMany(keys: string[], category: CategoryId) {
+    for (const key of keys) spend.setOverride(key, category);
+    logInfo('Categories applied', `${keys.length} merchant${keys.length === 1 ? '' : 's'} → ${category}`);
+  }
+
+  async function setPin(pin: string) {
+    newPinSalt();
+    const config: LockConfig = { hash: await hashPin(pin), addedAt: Date.now() };
+    saveLock(config);
+    setLock(config);
+    try {
+      sessionStorage.setItem('spendlens:unlocked', '1');
+    } catch {
+      /* the lock still works; it will just ask again after a reload */
+    }
+    setUnlocked(true);
+  }
+
+  function removePin() {
+    saveLock(null);
+    setLock(null);
+    setUnlocked(true);
+    logInfo('App lock removed', 'The PIN is no longer asked for');
+  }
+
+  async function pushReceipts() {
+    if (!settings.proxyUrl) {
+      setView('settings');
+      return;
+    }
+    try {
+      const count = await appendPrices(
+        { url: settings.proxyUrl, token: settings.proxyToken },
+        receipts.map((entry) => ({
+          day: entry.day,
+          item: entry.item,
+          store: entry.store,
+          price: entry.price,
+          category: itemCategories[entry.item.toUpperCase()] ?? '',
+        })),
+      );
+      logInfo(`Receipt lines sent to “${PRICING_TAB}”`, `${count} rows appended`);
+    } catch (cause) {
+      logError('Sending the receipt lines failed', cause instanceof Error ? cause.message : String(cause));
+      setLogsOpen(true);
+    }
   }
 
   useEffect(() => subscribeLogs(() => setLogsVersion((value) => value + 1)), []);
@@ -278,6 +370,22 @@ export default function App() {
 
   const errors = errorCount();
   const monthText = month === 'all' ? 'All time' : monthLabel(month);
+
+  if (lock && !unlocked) {
+    return (
+      <LockScreen
+        onUnlock={() => {
+          try {
+            sessionStorage.setItem('spendlens:unlocked', '1');
+          } catch {
+            /* the PIN was right; the session flag is only a convenience */
+          }
+          setUnlocked(true);
+        }}
+        onForgot={removePin}
+      />
+    );
+  }
 
   return (
     <div className="app-shell">
@@ -519,6 +627,7 @@ export default function App() {
                 onRemoveCapture={spend.removeCapture}
                 onPushCaptures={() => void pushCaptures()}
                 canPush={Boolean(settings.proxyUrl)}
+                onCategoriseMany={categoriseMany}
               />
             )}
             {view === 'pricing' && (
@@ -531,6 +640,24 @@ export default function App() {
                 onAddReceipt={addReceipts}
                 itemCategories={itemCategories}
                 onSetCategory={setItemCategory}
+                transactions={ledger.transactions}
+                watchlist={watchlist}
+                onToggleWatch={toggleWatch}
+                onSetWatchMax={setWatchMax}
+                canPush={Boolean(settings.proxyUrl)}
+                onPushReceipts={() => void pushReceipts()}
+                onOpenSettings={() => setView('settings')}
+              />
+            )}
+            {view === 'plan' && (
+              <PlanView
+                ledger={ledger}
+                overrides={overrides}
+                rules={rules}
+                settings={settings}
+                currency={settings.currency}
+                month={month}
+                onUpdate={spend.updateSettings}
               />
             )}
             {view === 'settings' && (
@@ -539,6 +666,9 @@ export default function App() {
                 onOpenLogs={() => setLogsOpen(true)}
                 logsVersion={logsVersion}
                 merchants={merchants}
+                lock={lock}
+                onSetPin={setPin}
+                onRemovePin={removePin}
               />
             )}
           </main>

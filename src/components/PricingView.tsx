@@ -1,9 +1,19 @@
 import { useMemo, useState } from 'react';
-import { Download, Minus, Plus, RefreshCw, RotateCcw, ScanLine, Search, Tags, Trash2, TrendingUp } from 'lucide-react';
-import { basketTotal, priceEvidence, unitPrice, type BasketLine, type ExtraPrice, type PriceItem } from '../lib/pricing';
+import { ClipboardCopy, Download, Minus, Plus, RefreshCw, RotateCcw, ScanLine, Search, Send, Star, Tags, Trash2, TrendingUp } from 'lucide-react';
+import {
+  basketTotal,
+  priceEvidence,
+  unitPrice,
+  unitSuffix,
+  type BasketLine,
+  type ExtraPrice,
+  type PriceItem,
+} from '../lib/pricing';
 import { usePricing } from '../lib/usePricing';
 import { GROCERY_CATEGORIES, groceryColor } from '../lib/item-catalog';
-import type { StoredReceiptEntry } from '../lib/storage';
+import { groupReceipts, matchReceipt } from '../lib/receipt-match';
+import type { StoredReceiptEntry, WatchEntry } from '../lib/storage';
+import type { Txn } from '../lib/types';
 import { dayLabel, money, moneyInt, percent, relativeTime } from '../lib/format';
 import { info as logInfo } from '../lib/logger';
 import { Card, Dot, Empty } from './ui';
@@ -28,6 +38,13 @@ export function PricingView({
   onAddReceipt,
   itemCategories,
   onSetCategory,
+  transactions,
+  watchlist,
+  onToggleWatch,
+  onSetWatchMax,
+  canPush,
+  onPushReceipts,
+  onOpenSettings,
 }: {
   sheetId: string;
   currency: string;
@@ -37,6 +54,13 @@ export function PricingView({
   onAddReceipt: (entries: StoredReceiptEntry[]) => void;
   itemCategories: Record<string, string>;
   onSetCategory: (key: string, category: string) => void;
+  transactions: Txn[];
+  watchlist: WatchEntry[];
+  onToggleWatch: (item: PriceItem) => void;
+  onSetWatchMax: (key: string, max: number | null) => void;
+  canPush: boolean;
+  onPushReceipts: () => void;
+  onOpenSettings: () => void;
 }) {
   const extras: ExtraPrice[] = useMemo(
     () => receipts.map((entry) => ({ item: entry.item, price: entry.price, qty: entry.qty, store: entry.store, day: entry.day })),
@@ -90,6 +114,21 @@ export function PricingView({
     (sum, item) => sum + item.observations.filter((observation) => observation.source === 'receipt').length,
     0,
   );
+
+  const watchKeys = useMemo(() => new Set(watchlist.map((entry) => entry.key)), [watchlist]);
+  const groups = useMemo(() => groupReceipts(receipts), [receipts]);
+  const watched = useMemo(
+    () =>
+      watchlist
+        .map((entry) => ({ entry, item: itemMap.get(entry.key) ?? null }))
+        .sort((a, b) => a.entry.name.localeCompare(b.entry.name)),
+    [watchlist, itemMap],
+  );
+  const alerts = watched.filter(({ entry, item }) => {
+    if (!item?.latest) return false;
+    if (entry.max !== null) return item.latest.price >= entry.max;
+    return item.dearer;
+  }).length;
 
   const status = (() => {
     if (pricing.phase === 'live') return `Live · ${relativeTime(pricing.fetchedAt)}`;
@@ -147,6 +186,37 @@ export function PricingView({
     link.click();
     URL.revokeObjectURL(url);
     logInfo('Exported the price list', `${visible.length} items as CSV`);
+  }
+
+  async function copyShoppingList() {
+    const grouped = new Map<string, string[]>();
+    for (const line of lines) {
+      const item = itemMap.get(line.key);
+      const aisle = item?.category || 'Other';
+      const rows = grouped.get(aisle) ?? [];
+      rows.push(`${line.name}  ×${line.qty}`);
+      grouped.set(aisle, rows);
+    }
+    const text = [
+      `SpendLens shopping list · ${money(total, currency)}`,
+      '',
+      ...[...grouped.entries()]
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .map(([aisle, rows]) => `${aisle}\n${rows.map((row) => `- [ ] ${row}`).join('\n')}`),
+    ].join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      logInfo('Shopping list copied', `${lines.length} lines grouped into ${grouped.size} aisles`);
+    } catch {
+      // Clipboard permission can be refused; the fallback still copies.
+      const area = document.createElement('textarea');
+      area.value = text;
+      document.body.appendChild(area);
+      area.select();
+      document.execCommand('copy');
+      area.remove();
+      logInfo('Shopping list copied', 'via the fallback selector');
+    }
   }
 
   function exportBasket() {
@@ -280,6 +350,15 @@ export function PricingView({
                 {edited > 0 ? `${edited} price${edited === 1 ? '' : 's'} edited by you` : 'at the usual prices'}
               </p>
               <div className="ml-auto flex gap-2">
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => void copyShoppingList()}
+                  title="Copy the list, grouped by aisle"
+                >
+                  <ClipboardCopy size={13} />
+                  Copy list
+                </button>
                 <button type="button" className="btn px-2.5" onClick={exportBasket} title="Export the basket as CSV">
                   <Download size={13} />
                 </button>
@@ -341,12 +420,23 @@ export function PricingView({
               height={140}
             />
 
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <Figure label="Usual" value={money(selected.price, currency)} />
               <Figure label="Lowest–highest" value={`${money(selected.min, currency)} – ${money(selected.max, currency)}`} />
               <Figure
                 label="Cheapest shop"
                 value={selected.cheapest ? `${selected.cheapest.store || 'unknown'} · ${money(selected.cheapest.price, currency)}` : '—'}
+              />
+              <Figure
+                label={selected.size ? `Per unit (${selected.size.label})` : 'Per unit'}
+                value={selected.unitPrice ? `${money(selected.unitPrice, currency)} ${unitSuffix(selected.size!.unit)}` : 'size not in the name'}
+                note={
+                  selected.cheapestUnit
+                    ? `cheapest ${selected.cheapestUnit.store || 'unknown'} · ${money(selected.cheapestUnit.price, currency)} ${unitSuffix(selected.size!.unit)}`
+                    : selected.size
+                      ? undefined
+                      : 'no unit price is invented without a size'
+                }
               />
             </div>
 
@@ -474,6 +564,126 @@ export function PricingView({
         </p>
       </Card>
 
+      {groups.length > 0 && (
+        <Card
+          title={alerts > 0 ? `Watching · ${alerts} above your line` : 'Watching'}
+          hint="Items you starred, with the last price paid. A watch price is your own line: it is not a guess about what the item should cost."
+        >
+          {watched.length === 0 ? (
+            <Empty>Nothing watched yet — star an item in the list and it will appear here.</Empty>
+          ) : (
+            <ul className="divide-y divide-white/5">
+              {watched.map(({ entry, item }) => {
+                const latest = item?.latest?.price ?? null;
+                const over = entry.max !== null && latest !== null && latest >= entry.max;
+                const risen = entry.max === null && item?.dearer;
+                return (
+                  <li key={entry.key} className="flex flex-wrap items-center gap-x-2 gap-y-1 py-2 text-[12px]">
+                    <button
+                      type="button"
+                      className="min-w-0 flex-1 truncate text-left text-white/75 hover:text-white"
+                      onClick={() => setSelectedKey(entry.key)}
+                    >
+                      {entry.name}
+                    </button>
+                    <span className="tnum shrink-0 text-white/50">
+                      {latest === null ? 'no price yet' : money(latest, currency)}
+                    </span>
+                    <label className="flex shrink-0 items-center gap-1">
+                      <span className="sr-only">{`${entry.name} watch price`}</span>
+                      <input
+                        type="number"
+                        className="field tnum w-[84px] px-2 py-1 text-right text-[11.5px]"
+                        min="0"
+                        step="0.25"
+                        placeholder="watch at"
+                        value={entry.max ?? ''}
+                        onChange={(event) => {
+                          const amount = Number(event.target.value);
+                          onSetWatchMax(
+                            entry.key,
+                            event.target.value.trim() === '' || !Number.isFinite(amount) ? null : amount,
+                          );
+                        }}
+                        title="Tell me when the last price reaches this"
+                      />
+                    </label>
+                    {(over || risen) && (
+                      <span className="chip shrink-0 border-rose-400/25 bg-rose-400/10 text-[10px] text-rose-200">
+                        {over ? 'at your line' : 'above its usual'}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      className="shrink-0 rounded-lg p-1.5 text-amber-200/80 hover:bg-white/5"
+                      onClick={() => item ? onToggleWatch(item) : onSetWatchMax(entry.key, entry.max)}
+                      aria-label={`Stop watching ${entry.name}`}
+                    >
+                      <Star size={13} fill="currentColor" />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </Card>
+      )}
+
+      {groups.length > 0 && (
+        <Card
+          title="Scanned receipts"
+          hint="Each scan, what it came to, and whether a card statement row proves it."
+          action={
+            canPush ? (
+              <button type="button" className="pill" onClick={onPushReceipts}>
+                <Send size={12} />
+                Send to sheet
+              </button>
+            ) : (
+              <button type="button" className="pill" onClick={onOpenSettings}>
+                Set up the endpoint
+              </button>
+            )
+          }
+        >
+          <ul className="divide-y divide-white/5">
+            {groups.map((group) => {
+              const match = matchReceipt(group, transactions);
+              return (
+                <li key={group.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 py-2 text-[12px]">
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-white/80">{group.store || 'shop not read'}</span>
+                    <span className="block text-[10.5px] text-white/35">
+                      {group.day ? dayLabel(group.day) : 'date not read'} · {group.lines.length} line
+                      {group.lines.length === 1 ? '' : 's'}
+                    </span>
+                  </span>
+                  <span className="tnum shrink-0 text-white/70">{money(group.total, currency)}</span>
+                  {match ? (
+                    <span
+                      className={`chip shrink-0 text-[10px] ${
+                        match.exact
+                          ? 'border-emerald-300/25 bg-emerald-300/10 text-emerald-100'
+                          : 'border-amber-300/25 bg-amber-300/10 text-amber-100'
+                      }`}
+                      title={`${match.txn.merchant} · ${dayLabel(match.txn.day)}`}
+                    >
+                      {match.exact ? 'matches the card row' : 'close to a card row'}
+                    </span>
+                  ) : (
+                    <span className="chip shrink-0 text-[10px] text-white/35">no card row matches</span>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          <p className="mt-2 text-[10.5px] leading-relaxed text-white/30">
+            A match needs a purchase within three days of the receipt date whose amount equals the receipt total. No
+            match means the receipt is not evidenced by a statement — it is still shown, not hidden.
+          </p>
+        </Card>
+      )}
+
       <Card
         title="All items"
         hint={`${visible.length} of ${pricing.items.length} item${pricing.items.length === 1 ? '' : 's'} · tap a name for its history`}
@@ -543,17 +753,35 @@ export function PricingView({
                   return (
                     <tr key={item.key} className={`border-t border-white/5 ${active ? 'bg-violet-400/[0.07]' : ''}`}>
                       <td className="max-w-[220px] px-2 py-2">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedKey(item.key)}
-                          className="block w-full truncate text-left text-[12.5px] text-white/85 hover:text-white"
-                          title="Show this item's price history"
-                        >
-                          {item.name}
-                        </button>
+                        <span className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => onToggleWatch(item)}
+                            className={`shrink-0 rounded p-0.5 transition ${
+                              watchKeys.has(item.key) ? 'text-amber-200' : 'text-white/20 hover:text-white/50'
+                            }`}
+                            aria-label={watchKeys.has(item.key) ? `Stop watching ${item.name}` : `Watch ${item.name}`}
+                            title={watchKeys.has(item.key) ? 'Stop watching this item' : 'Keep an eye on this item'}
+                          >
+                            <Star size={12} fill={watchKeys.has(item.key) ? 'currentColor' : 'none'} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedKey(item.key)}
+                            className="block min-w-0 flex-1 truncate text-left text-[12.5px] text-white/85 hover:text-white"
+                            title="Show this item's price history"
+                          >
+                            {item.name}
+                          </button>
+                        </span>
                       </td>
                       <td className="tnum whitespace-nowrap px-2 py-2 text-right text-[12.5px] font-medium text-white/90">
                         {money(item.price, currency)}
+                        {item.unitPrice !== null && item.size && (
+                          <span className="block text-[10px] font-normal text-white/30">
+                            {money(item.unitPrice, currency)} {unitSuffix(item.size.unit)} · {item.size.label}
+                          </span>
+                        )}
                       </td>
                       <td className="tnum whitespace-nowrap px-2 py-2 text-right text-[11px] text-white/35">
                         {item.min === item.max ? '—' : `${item.min.toFixed(2)}–${item.max.toFixed(2)}`}
@@ -610,11 +838,12 @@ export function PricingView({
   );
 }
 
-function Figure({ label, value }: { label: string; value: string }) {
+function Figure({ label, value, note }: { label: string; value: string; note?: string }) {
   return (
     <div>
       <p className="text-[10px] uppercase tracking-[0.12em] text-white/35">{label}</p>
       <p className="tnum mt-1 text-[14px] font-semibold text-white/85">{value}</p>
+      {note && <p className="mt-0.5 text-[10px] leading-snug text-white/30">{note}</p>}
     </div>
   );
 }
