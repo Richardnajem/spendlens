@@ -10,8 +10,8 @@ import {
   RefreshCw,
   SlidersHorizontal,
   ScrollText,
+  Tags,
   TriangleAlert,
-  Wallet,
 } from 'lucide-react';
 import { useSpend } from './lib/useSpend';
 import { analyse, type MonthFilter } from './lib/analytics';
@@ -27,8 +27,8 @@ import { Breakdown } from './components/Breakdown';
 import { Activity } from './components/Activity';
 import { Review } from './components/Review';
 import { MonthlySheet } from './components/MonthlySheet';
-import { WalletView } from './components/WalletView';
-import { loadWallet, saveWallet, type StoredWalletLine } from './lib/storage';
+import { PricingView } from './components/PricingView';
+import { loadPricingBasket, savePricingBasket, type StoredBasketLine } from './lib/storage';
 import { ReportView } from './components/ReportView';
 import { CaptureSheet } from './components/CaptureSheet';
 import { SettingsView } from './components/SettingsView';
@@ -42,7 +42,7 @@ const NAV = [
   { id: 'breakdown', label: 'Breakdown', icon: PieChart },
   { id: 'activity', label: 'Activity', icon: ReceiptText },
   { id: 'review', label: 'Review', icon: ClipboardList },
-  { id: 'wallet', label: 'Wallet', icon: Wallet },
+  { id: 'pricing', label: 'Pricing', icon: Tags },
   { id: 'settings', label: 'Settings', icon: SlidersHorizontal },
 ] as const;
 
@@ -54,7 +54,7 @@ const TITLES: Record<View, string> = {
   breakdown: 'The breakdown',
   activity: 'Every payment',
   review: 'Reconcile & review',
-  wallet: 'Your wallet',
+  pricing: 'What things cost',
   settings: 'Settings',
 };
 
@@ -94,12 +94,12 @@ export default function App() {
   const [logsVersion, setLogsVersion] = useState(0);
   const [captureOpen, setCaptureOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
-  const [walletLines, setWalletLines] = useState<StoredWalletLine[]>(() => loadWallet());
+  const [pricingLines, setPricingLines] = useState<StoredBasketLine[]>(() => loadPricingBasket());
   const [, setTick] = useState(0);
 
-  function updateWallet(next: StoredWalletLine[]) {
-    setWalletLines(next);
-    saveWallet(next);
+  function updateBasket(next: StoredBasketLine[]) {
+    setPricingLines(next);
+    savePricingBasket(next);
   }
 
   useEffect(() => subscribeLogs(() => setLogsVersion((value) => value + 1)), []);
@@ -492,14 +492,12 @@ export default function App() {
                 canPush={Boolean(settings.proxyUrl)}
               />
             )}
-            {view === 'wallet' && (
-              <WalletView
-                transactions={ledger.transactions}
-                overrides={overrides}
-                rules={rules}
+            {view === 'pricing' && (
+              <PricingView
+                sheetId={settings.sheetId}
                 currency={settings.currency}
-                lines={walletLines}
-                setLines={updateWallet}
+                lines={pricingLines}
+                setLines={updateBasket}
               />
             )}
             {view === 'settings' && (

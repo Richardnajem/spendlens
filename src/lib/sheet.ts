@@ -20,6 +20,11 @@ export function buildSheetUrl(cfg: SheetCfg): string {
   return `https://docs.google.com/spreadsheets/d/${cfg.sheetId.trim()}/gviz/tq?tqx=out:csv&gid=${encodeURIComponent(gid)}`;
 }
 
+/** Another tab of the same spreadsheet, addressed by its name (e.g. Grocery_Items). */
+export function buildTabUrl(sheetId: string, tab: string): string {
+  return `https://docs.google.com/spreadsheets/d/${sheetId.trim()}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tab)}`;
+}
+
 /** The private endpoint, when one is configured. */
 export function buildProxyUrl(cfg: SheetCfg): string | null {
   const base = (cfg.proxyUrl ?? '').trim();
@@ -105,15 +110,30 @@ export async function fetchSheetCsv(cfg: SheetCfg): Promise<string> {
 }
 
 /** A private sheet answers with its sign-in page instead of CSV. */
-function assertCsv(text: string, viaProxy: boolean): void {
-  const head = text.trimStart().slice(0, 200).toLowerCase();
+function assertNotHtml(text: string): void {
+  const head = text.trimStart().slice(0, 400).toLowerCase();
   if (head.startsWith('<!doctype') || head.startsWith('<html') || head.includes('<title>sign in')) {
     throw new SheetError(
-      viaProxy
-        ? 'The private endpoint answered with an HTML page — the deployment is probably not open to “Anyone”.'
-        : 'Google returned a sign-in page, not the sheet. Share the sheet as “Anyone with the link — Viewer”, or use the private endpoint in Settings.',
+      'Google returned a sign-in page, not the sheet. Share the sheet as “Anyone with the link — Viewer”, or use the private endpoint in Settings.',
     );
   }
+}
+
+/**
+ * Reads a named tab (the grocery price log). It has its own columns, so the
+ * ledger's Date/Amount check does not apply — only the sign-in guard.
+ */
+export async function fetchTabCsv(sheetId: string, tab: string): Promise<string> {
+  const text = await request(buildTabUrl(sheetId, tab));
+  assertNotHtml(text);
+  if (!text.trim()) throw new SheetError(`The “${tab}” tab is empty.`);
+  return text;
+}
+
+/** The ledger's own columns must be present, or the wrong tab is being read. */
+function assertCsv(text: string, viaProxy: boolean): void {
+  const head = text.trimStart().slice(0, 200).toLowerCase();
+  assertNotHtml(text);
   if (!head.includes('date') || !head.includes('amount')) {
     throw new SheetError(
       viaProxy

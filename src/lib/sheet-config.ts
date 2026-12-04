@@ -9,3 +9,6 @@ export const DEFAULT_SHEET = {
   id: String(sheet.id),
   gid: String(sheet.gid),
 };
+
+/** The tab that logs what each grocery item cost (a price list, not the ledger). */
+export const PRICING_TAB = String((sheet as { pricingTab?: string }).pricingTab || 'Grocery_Items');

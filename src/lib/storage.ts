@@ -21,7 +21,7 @@ const KEY = {
   captures: 'spendlens:captures',
   aliases: 'spendlens:aliases',
   rules: 'spendlens:rules',
-  wallet: 'spendlens:wallet',
+  basket: 'spendlens:pricing-basket',
 } as const;
 
 function readJson<T>(key: string): T | null {
@@ -84,15 +84,15 @@ export function saveRules(rules: CustomRule[]): void {
   writeJson(KEY.rules, rules);
 }
 
-export interface StoredWalletLine {
+export interface StoredBasketLine {
   key: string;
   name: string;
   qty: number;
   price: number | null;
 }
 
-export function loadWallet(): StoredWalletLine[] {
-  const stored = readJson<StoredWalletLine[]>(KEY.wallet);
+export function loadPricingBasket(): StoredBasketLine[] {
+  const stored = readJson<StoredBasketLine[]>(KEY.basket);
   if (!Array.isArray(stored)) return [];
   return stored.filter(
     (line) =>
@@ -105,8 +105,8 @@ export function loadWallet(): StoredWalletLine[] {
   );
 }
 
-export function saveWallet(lines: StoredWalletLine[]): void {
-  writeJson(KEY.wallet, lines);
+export function savePricingBasket(lines: StoredBasketLine[]): void {
+  writeJson(KEY.basket, lines);
 }
 
 export type Aliases = Record<string, string>;
