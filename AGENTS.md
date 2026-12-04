@@ -52,6 +52,7 @@ Sheet rows outside coverage are counted normally. Nothing is counted twice.
 | Log surface (localStorage, newest 200) | `src/lib/logger.ts` → Logs drawer + header badge |
 | Screens | `src/components/Overview.tsx`, `MonthlySheet.tsx`, `Breakdown.tsx`, `Activity.tsx`, `Review.tsx`, `SettingsView.tsx` |
 | Month-by-month sheet (per-month spend/refunds/net, sort, CSV, month detail, next-up charges) | `src/components/MonthlySheet.tsx` |
+| Wallet: default price per merchant (median of paid amounts), basket, edited prices | `src/lib/wallet.ts` → `src/components/WalletView.tsx` |
 | Optional income → "left after net spend" (Settings) | `settings.monthlyIncome` in `src/lib/types.ts`, shown in `src/components/Overview.tsx` |
 | Update check against GitHub releases (never installs) | `src/lib/updates.ts` → Settings ▸ Updates |
 | Windows dev launcher (`dev.bat`, `dev.bat electron`) | `dev.bat` |
@@ -83,6 +84,7 @@ Sheet rows outside coverage are counted normally. Nothing is counted twice.
   category until assigned; the assignment applies to every past and future row.
 - **Repeats are kept.** Two identical statement rows stay two rows and are shown
   in Review — only a person can decide a repeat was an error.
+- **A default price is what you paid, not a catalogue price.** The wallet's default for a merchant is the median of that merchant's recorded purchases; the item shows how many payments and the min–max behind it, a single payment is labelled as one observation, and a price you type over is marked as yours until “Reset prices”.
 - **A cadence is not a promise.** "Next up" lists only repeat charges whose expected date is still ahead of the last row; one whose expected date already passed inside the statements is reported as a broken cadence, never as "overdue".
 - **Income is typed, not inferred.** The optional monthly income is used only to show what is left after net spend, and the card says the figure was entered in Settings.
 - **A missing time is not a time.** The time-of-day split counts only rows with a

@@ -11,6 +11,7 @@ import {
   SlidersHorizontal,
   ScrollText,
   TriangleAlert,
+  Wallet,
 } from 'lucide-react';
 import { useSpend } from './lib/useSpend';
 import { analyse, type MonthFilter } from './lib/analytics';
@@ -26,6 +27,8 @@ import { Breakdown } from './components/Breakdown';
 import { Activity } from './components/Activity';
 import { Review } from './components/Review';
 import { MonthlySheet } from './components/MonthlySheet';
+import { WalletView } from './components/WalletView';
+import { loadWallet, saveWallet, type StoredWalletLine } from './lib/storage';
 import { ReportView } from './components/ReportView';
 import { CaptureSheet } from './components/CaptureSheet';
 import { SettingsView } from './components/SettingsView';
@@ -39,6 +42,7 @@ const NAV = [
   { id: 'breakdown', label: 'Breakdown', icon: PieChart },
   { id: 'activity', label: 'Activity', icon: ReceiptText },
   { id: 'review', label: 'Review', icon: ClipboardList },
+  { id: 'wallet', label: 'Wallet', icon: Wallet },
   { id: 'settings', label: 'Settings', icon: SlidersHorizontal },
 ] as const;
 
@@ -50,6 +54,7 @@ const TITLES: Record<View, string> = {
   breakdown: 'The breakdown',
   activity: 'Every payment',
   review: 'Reconcile & review',
+  wallet: 'Your wallet',
   settings: 'Settings',
 };
 
@@ -89,7 +94,13 @@ export default function App() {
   const [logsVersion, setLogsVersion] = useState(0);
   const [captureOpen, setCaptureOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
+  const [walletLines, setWalletLines] = useState<StoredWalletLine[]>(() => loadWallet());
   const [, setTick] = useState(0);
+
+  function updateWallet(next: StoredWalletLine[]) {
+    setWalletLines(next);
+    saveWallet(next);
+  }
 
   useEffect(() => subscribeLogs(() => setLogsVersion((value) => value + 1)), []);
 
@@ -479,6 +490,16 @@ export default function App() {
                 onRemoveCapture={spend.removeCapture}
                 onPushCaptures={() => void pushCaptures()}
                 canPush={Boolean(settings.proxyUrl)}
+              />
+            )}
+            {view === 'wallet' && (
+              <WalletView
+                transactions={ledger.transactions}
+                overrides={overrides}
+                rules={rules}
+                currency={settings.currency}
+                lines={walletLines}
+                setLines={updateWallet}
               />
             )}
             {view === 'settings' && (
