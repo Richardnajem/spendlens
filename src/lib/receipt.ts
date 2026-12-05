@@ -4,12 +4,17 @@
  * The OCR engine (tesseract.js, English) turns a photo into text. The parser
  * below then proposes line items — but it proposes: every line is shown to the
  * user with its editable name and price, and nothing is added until they say so.
- * A receipt that adds up differently from its own printed total is flagged, not
- * silently corrected.
+ *
+ * Receipts are not one shape. This reads the common ones: price on the right,
+ * quantity-first ("2 x 3.50"), till columns ("NAME 2 14.00 28.00"), two-number
+ * lines ("NAME 2.00 28.00"), the price on the line under the name, Arabic-Indic
+ * digits, currency words, decimal commas and thousand separators, discounts, and
+ * receipts printed without decimal points. A receipt that still adds up
+ * differently from its own printed total is flagged, never silently corrected.
  */
 export interface ReceiptLine {
   name: string;
-  /** Unit price when the receipt prints "2 x 3.50", otherwise the line total. */
+  /** Unit price when the receipt prints a quantity, otherwise the line total. */
   price: number;
   qty: number;
   raw: string;
@@ -21,6 +26,8 @@ export interface ParsedReceipt {
   day: string | null;
   lines: ReceiptLine[];
   total: number | null;
+  /** Money the receipt took off (a discount line), never added to an item. */
+  discounts: number;
   warnings: string[];
 }
 
@@ -33,9 +40,40 @@ export interface OcrResult {
 }
 
 const SKIP =
-  /\bTOTAL\b|\bSUBTOTAL\b|\bSUB TOTAL\b|\bVAT\b|\bTAX\b|\bCHANGE\b|\bCASH\b|\bCARD\b|\bBALANCE\b|\bTHANK\b|\bINVOICE\b|\bRECEIPT\b|\bTEL\b|\bPHONE\b|\bTRN\b|\bDISCOUNT\b|\bSAVINGS?\b|\bPOINTS?\b|\bLOYALTY\b|\bAPPROVED\b|\bDEBIT\b|\bCREDIT\b|\bAUTH\b|\bTERMINAL\b|\bMERCHANT\b|\bCUSTOMER\b|\bCOPY\b|\bVISA\b|\bMASTERCARD\b/i;
+  /\b(TOTAL|SUBTOTAL|SUB TOTAL|VAT|TAX|CHANGE|CASH|CARD|BALANCE|THANK|INVOICE|RECEIPT|TEL|PHONE|TRN|DISCOUNT|SAVINGS?|POINTS?|LOYALTY|APPROVED|DEBIT|CREDIT|AUTH|TERMINAL|MERCHANT|CUSTOMER|COPY|VISA|MASTERCARD|WWW|ROUNDING|DELIVERY|SERVICE CHARGE|PREVIOUS|CASHIER|ORDER|TABLE|WELCOME)\b/i;
+
+const TOTAL_LINE = /\b(TOTAL|AMOUNT DUE|NET AMOUNT|GRAND TOTAL|BALANCE DUE|TO PAY)\b/i;
+const SUBTOTAL_LINE = /\b(SUBTOTAL|SUB TOTAL|SUB-TOTAL)\b/i;
+const DISCOUNT_LINE = /\b(DISCOUNT|SAVINGS?|VOUCHER|COUPON|PROMO|OFF)\b/i;
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+const CURRENCY = /\b(AED|DHS?|DIRHAMS?|USD|SAR|OMR|QAR|KWD|BHD|EGP)\b/gi;
+
+/** Arabic-Indic and Eastern-Arabic digits → ASCII, so ١٤.٠٠ reads as 14.00. */
+function normalizeDigits(text: string): string {
+  return text.replace(/[\u0660-\u0669\u06F0-\u06F9]/g, (digit) => {
+    const code = digit.charCodeAt(0);
+    const base = code >= 0x06f0 ? 0x06f0 : 0x0660;
+    return String(code - base);
+  });
+}
+
+function clean(line: string): string {
+  return normalizeDigits(line)
+    .replace(/\u00a0/g, ' ')
+    .replace(/[|*_]+/g, ' ')
+    .replace(CURRENCY, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** "12,50" is 12.50; "1,234.50" is 1234.50. */
+function toNumber(raw: string): number {
+  const cleaned = raw.replace(/,(\d{3})\b/g, '$1').replace(/,/g, '.');
+  const value = Number(cleaned);
+  return Number.isFinite(value) ? value : Number.NaN;
+}
 
 function iso(year: number, month: number, day: number): string | null {
   if (month < 1 || month > 12 || day < 1 || day > 31) return null;
@@ -44,7 +82,7 @@ function iso(year: number, month: number, day: number): string | null {
 
 /** Day-first (DD/MM/YYYY), plus ISO and "12 Jan 2026" — the log's own convention. */
 export function parseReceiptDay(text: string): string | null {
-  const value = text.trim();
+  const value = normalizeDigits(text).trim();
 
   const isoMatch = /\b(\d{4})-(\d{2})-(\d{2})\b/.exec(value);
   if (isoMatch) return iso(Number(isoMatch[1]), Number(isoMatch[2]), Number(isoMatch[3]));
@@ -64,45 +102,93 @@ export function parseReceiptDay(text: string): string | null {
   return null;
 }
 
-/** "BREAD 12.50", "2 x 3.50 BREAD 7.00", "MILK 1L ........ 7.25" */
-function priceTail(line: string): { name: string; price: number; qty: number } | null {
-  let cleaned = line.replace(/[*|_]+/g, ' ').replace(/\s+/g, ' ').trim();
+function isName(text: string): boolean {
+  const name = text.replace(/[^A-Za-z ]/g, '').trim();
+  return name.length >= 3 && /[A-Za-z]{2}/.test(name) && !SKIP.test(text);
+}
 
-  // Some tills print the quantity first: "2 x 3.50 BREAD 7.00".
-  let leadingQty: number | null = null;
-  let leadingPrice: number | null = null;
-  const leading = /^(\d{1,2})\s*[xX@*]\s*(\d{1,5}[.,]\d{2})\s+/.exec(cleaned);
-  if (leading) {
-    leadingQty = Number(leading[1]);
-    leadingPrice = Number(leading[2].replace(',', '.'));
-    cleaned = cleaned.slice(leading[0].length);
-  }
+function finish(name: string, price: number, qty: number, raw: string): ReceiptLine | null {
+  const trimmed = name
+    .replace(/[.\s:_-]+$/, '')
+    // A leading bullet or stray symbol goes; a leading digit stays ("7 DAYS …").
+    .replace(/^[^A-Za-z0-9]+/, '')
+    .trim();
+  if (!isName(trimmed)) return null;
+  if (!Number.isFinite(price) || price <= 0 || price > 5000) return null;
+  if (!Number.isFinite(qty) || qty < 1 || qty > 99) return null;
+  return { name: trimmed, price, qty: Math.round(qty), raw };
+}
 
-  const tail = /(\d{1,5}[.,]\d{2})\s*[A-Z]{0,3}\s*$/.exec(cleaned);
+const MONEY = String.raw`\d{1,5}[.,]\d{2}`;
+
+/** "2 x 3.50 BREAD 7.00" — quantity printed first. */
+function leadingQuantity(line: string): ReceiptLine | null {
+  const match = new RegExp(String.raw`^(\d{1,2})\s*[xX@*]\s*(${MONEY})\s+(.+)$`).exec(line);
+  if (!match) return null;
+  const name = match[3].replace(new RegExp(String.raw`\s+${MONEY}\s*[A-Z]?$`), '').trim();
+  return finish(name, toNumber(match[2]), Number(match[1]), line);
+}
+
+/** "MILK 1L 7.25" — the everyday shape: name then one price at the end. */
+function priceTail(line: string): ReceiptLine | null {
+  const tail = new RegExp(String.raw`(${MONEY})\s*[A-Z]{0,2}\s*$`).exec(line);
   if (!tail) return null;
 
-  const total = Number(tail[1].replace(',', '.'));
-  if (!Number.isFinite(total) || total <= 0 || total > 5000) return null;
+  let name = line.slice(0, tail.index).trim();
+  let qty = 1;
+  let price = toNumber(tail[1]);
 
-  let name = cleaned.slice(0, tail.index).replace(/[.\s:_-]+$/, '').trim();
-  let qty = leadingQty ?? 1;
-  let price = leadingPrice ?? total;
-
-  const multiplied = /(\d{1,2})\s*[xX*]\s*(\d{1,5}[.,]\d{2})\s*$/.exec(name);
-  const at = /(\d{1,2})\s*@\s*(\d{1,5}[.,]\d{2})\s*$/.exec(name);
-  const pair = leadingQty !== null ? null : (multiplied ?? at);
+  const pair =
+    new RegExp(String.raw`(\d{1,2})\s*[xX@*]\s*(${MONEY})\s*$`).exec(name) ??
+    new RegExp(String.raw`(\d{1,2})\s+(${MONEY})\s*$`).exec(name);
   if (pair) {
-    qty = Number(pair[1]);
-    price = Number(pair[2].replace(',', '.'));
-    name = name.slice(0, pair.index).trim();
+    const candidateQty = Number(pair[1]);
+    const candidatePrice = toNumber(pair[2]);
+    // Only when it reads as a quantity, not as part of the name ("7 DAYS 2.50").
+    if (candidateQty >= 2 && candidateQty <= 99) {
+      qty = candidateQty;
+      price = candidatePrice;
+      name = name.slice(0, pair.index).trim();
+    }
   }
 
-  name = name.replace(/^[^A-Za-z]+/, '').trim();
-  if (name.length < 3 || !/[A-Za-z]{2}/.test(name)) return null;
-  if (SKIP.test(name)) return null;
-  if (qty < 1 || qty > 99) qty = 1;
+  return finish(name, price, qty, line);
+}
 
-  return { name, price, qty };
+/** "BREAD BUN 2 14.00 28.00" — a till's item / qty / unit / total columns. */
+function tillColumns(line: string): ReceiptLine | null {
+  const match = new RegExp(String.raw`^(.{2,60}?)\s+(\d{1,2})\s+(${MONEY})\s+(${MONEY})$`).exec(line);
+  if (!match) return null;
+  const qty = Number(match[2]);
+  const unit = toNumber(match[3]);
+  const total = toNumber(match[4]);
+  if (Math.abs(qty * unit - total) > 0.06) return null;
+  return finish(match[1], unit, qty, line);
+}
+
+/** "BREAD 14.00 14.00" — unit and line total with the quantity left out. */
+function unitAndTotal(line: string): ReceiptLine | null {
+  const match = new RegExp(String.raw`^(.{2,60}?)\s+(${MONEY})\s+(${MONEY})$`).exec(line);
+  if (!match) return null;
+  const unit = toNumber(match[2]);
+  const total = toNumber(match[3]);
+  const ratio = unit > 0 ? total / unit : 0;
+  if (!Number.isFinite(ratio) || ratio < 0.98 || ratio > 99.5) return null;
+  const qty = Math.round(ratio);
+  if (Math.abs(qty * unit - total) > 0.06) return null;
+  return finish(match[1], unit, qty, line);
+}
+
+function lastMoney(line: string): number | null {
+  const match = /(\d{1,5}[.,]\d{2})\s*$/.exec(line);
+  return match ? toNumber(match[1]) : null;
+}
+
+/** A till that prints no decimal points at all ("BREAD 14"). */
+function integerLine(line: string): ReceiptLine | null {
+  const match = /^(.{3,60}?)\s+(\d{1,4})\s*[A-Z]{0,2}$/.exec(line);
+  if (!match) return null;
+  return finish(match[1], Number(match[2]), 1, line);
 }
 
 export function parseReceiptText(text: string): ParsedReceipt {
@@ -114,44 +200,107 @@ export function parseReceiptText(text: string): ParsedReceipt {
   const lines: ReceiptLine[] = [];
   const warnings: string[] = [];
   let total: number | null = null;
+  let discounts = 0;
   let day: string | null = null;
   let store: string | null = null;
+  let pendingName: string | null = null;
 
-  for (const line of raw) {
+  for (const original of raw) {
+    const line = clean(original);
+    if (!line) continue;
     if (!day) day = parseReceiptDay(line);
 
-    if (/\bTOTAL\b/i.test(line) && !/\bSUBTOTAL\b|\bSUB TOTAL\b/i.test(line)) {
-      const match = /(\d{1,5}[.,]\d{2})\s*$/.exec(line);
-      if (match) total = Number(match[1].replace(',', '.')) || total;
+    if (TOTAL_LINE.test(line) && !SUBTOTAL_LINE.test(line)) {
+      const value = lastMoney(line) ?? null;
+      if (value !== null) total = value;
+      pendingName = null;
       continue;
     }
 
-    const parsed = priceTail(line);
+    if (SUBTOTAL_LINE.test(line)) {
+      pendingName = null;
+      continue;
+    }
+
+    if (DISCOUNT_LINE.test(line)) {
+      const value = lastMoney(line);
+      if (value !== null) discounts += Math.abs(value);
+      pendingName = null;
+      continue;
+    }
+
+    // A price on its own line belongs to the name printed above it.
+    if (pendingName) {
+      const value = lastMoney(line);
+      const onlyPrice = new RegExp(String.raw`^${MONEY}\s*[A-Z]?$`).test(line);
+      if (value !== null && onlyPrice) {
+        const line2 = finish(pendingName, value, 1, `${pendingName} ${line}`);
+        if (line2) lines.push(line2);
+        pendingName = null;
+        continue;
+      }
+      pendingName = null;
+    }
+
+    const parsed =
+      tillColumns(line) ?? leadingQuantity(line) ?? unitAndTotal(line) ?? priceTail(line);
     if (parsed) {
-      lines.push({ ...parsed, raw: line });
+      lines.push(parsed);
       continue;
     }
 
-    // A store name: letters, no long digit runs, not a receipt keyword.
-    if (!store && /^[A-Za-z][A-Za-z &'.\-/]{2,40}$/.test(line) && !SKIP.test(line) && !/\d{3,}/.test(line)) {
-      store = line;
+    // A name with nothing priced after it, waiting for the line below.
+    if (isName(line) && !/\d{1,5}[.,]\d{2}/.test(line)) {
+      if (!store && /^[A-Za-z][A-Za-z &'.\-/]{2,40}$/.test(line) && !/\d{3,}/.test(line)) {
+        store = line;
+      } else {
+        pendingName = line;
+      }
+      continue;
     }
   }
 
-  if (store && /RECEIPT|TAX|INVOICE/i.test(store)) store = null;
+  // Some tills never print a decimal point. Only used when nothing at all was
+  // read the normal way, and always said out loud.
   if (lines.length === 0) {
-    warnings.push('No priced line could be read. A sharper, straight-on photo of the printed lines works best.');
-  }
-  if (total !== null && lines.length > 0) {
-    const sum = lines.reduce((value, line) => value + line.price * line.qty, 0);
-    if (Math.abs(sum - total) > 1) {
+    for (const original of raw) {
+      const line = clean(original);
+      if (!line || TOTAL_LINE.test(line) || SKIP.test(line)) continue;
+      const parsed = integerLine(line);
+      if (parsed) lines.push(parsed);
+    }
+    if (lines.length > 0) {
       warnings.push(
-        `The lines add up to ${sum.toFixed(2)} but the receipt prints a total of ${total.toFixed(2)} — check the lines before adding them.`,
+        'These prices carry no decimal point on the receipt — check the amounts before adding them.',
       );
     }
   }
 
-  return { store, day, lines, total, warnings };
+  if (store && /RECEIPT|TAX|INVOICE/i.test(store)) store = null;
+
+  if (lines.length === 0) {
+    warnings.push('No priced line could be read. A sharper, straight-on photo of the printed lines works best.');
+  }
+
+  if (discounts > 0) {
+    warnings.push(
+      `The receipt shows ${discounts.toFixed(2)} in discounts or vouchers; those lines are not itemised, so the item prices are what they were before the discount.`,
+    );
+  }
+
+  if (total !== null && lines.length > 0) {
+    const sum = lines.reduce((value, line) => value + line.price * line.qty, 0);
+    const expected = total + discounts;
+    if (Math.abs(sum - expected) > 1) {
+      warnings.push(
+        `The lines add up to ${sum.toFixed(2)} but the receipt prints a total of ${total.toFixed(2)}${
+          discounts > 0 ? ` after ${discounts.toFixed(2)} in discounts` : ''
+        } — check the lines before adding them.`,
+      );
+    }
+  }
+
+  return { store, day, lines, total, discounts, warnings };
 }
 
 /** Where the bundled engine lives: `public/ocr/` ships with the app. */

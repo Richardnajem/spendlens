@@ -40,6 +40,19 @@ function writeCache(value: Cached): void {
   }
 }
 
+/**
+ * The price list as it was last read, for the global search — no network call,
+ * no spinner, and nothing invented when there is no cache yet.
+ */
+export function cachedPriceItems(
+  extras: ExtraPrice[] = [],
+  overrides: Record<string, string> = {},
+): PriceItem[] {
+  const cached = readCache();
+  if (!cached) return [];
+  return buildPricingItems(cached.observations, extras, overrides);
+}
+
 export interface PricingState {
   items: PriceItem[];
   stats: PriceStats | null;

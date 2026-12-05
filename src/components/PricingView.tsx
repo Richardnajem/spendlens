@@ -1,7 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ClipboardCopy, Download, Minus, Plus, RefreshCw, RotateCcw, ScanLine, Search, Send, Star, Tags, Trash2, TrendingUp } from 'lucide-react';
 import {
+  basketCheapest,
   basketTotal,
+  priceComparisons,
+  priceSpreads,
   priceEvidence,
   unitPrice,
   unitSuffix,
@@ -11,7 +14,7 @@ import {
 } from '../lib/pricing';
 import { usePricing } from '../lib/usePricing';
 import { GROCERY_CATEGORIES, groceryColor } from '../lib/item-catalog';
-import { groupReceipts, matchReceipt } from '../lib/receipt-match';
+import { groupReceipts, matchReceipt, type ReceiptGroup } from '../lib/receipt-match';
 import type { StoredReceiptEntry, WatchEntry } from '../lib/storage';
 import type { Txn } from '../lib/types';
 import { dayLabel, money, moneyInt, percent, relativeTime } from '../lib/format';
@@ -45,6 +48,8 @@ export function PricingView({
   canPush,
   onPushReceipts,
   onOpenSettings,
+  focusKey,
+  onFocusHandled,
 }: {
   sheetId: string;
   currency: string;
@@ -61,6 +66,9 @@ export function PricingView({
   canPush: boolean;
   onPushReceipts: () => void;
   onOpenSettings: () => void;
+  /** An item opened from the global search. */
+  focusKey?: string | null;
+  onFocusHandled: () => void;
 }) {
   const extras: ExtraPrice[] = useMemo(
     () => receipts.map((entry) => ({ item: entry.item, price: entry.price, qty: entry.qty, store: entry.store, day: entry.day })),
@@ -73,6 +81,14 @@ export function PricingView({
   const [category, setCategory] = useState<string>('all');
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [receiptOpen, setReceiptOpen] = useState(false);
+
+  useEffect(() => {
+    if (!focusKey) return;
+    setSelectedKey(focusKey);
+    setQuery('');
+    setCategory('all');
+    onFocusHandled();
+  }, [focusKey, onFocusHandled]);
 
   const itemMap = useMemo(() => new Map(pricing.items.map((item) => [item.key, item])), [pricing.items]);
   const categories = useMemo(
@@ -105,6 +121,9 @@ export function PricingView({
     [pricing.items],
   );
   const suggestions = useMemo(() => pricing.items.filter((item) => item.suggestion), [pricing.items]);
+  const comparisons = useMemo(() => priceComparisons(pricing.items, 10), [pricing.items]);
+  const spreads = useMemo(() => priceSpreads(pricing.items, 8), [pricing.items]);
+  const basketGap = useMemo(() => basketCheapest(lines, itemMap), [lines, itemMap]);
   const other = pricing.items.filter((item) => item.category === 'Other/Misc' || item.category === 'Uncategorised');
 
   const total = basketTotal(lines, itemMap);
@@ -162,6 +181,24 @@ export function PricingView({
         line.key === key ? { ...line, price: value.trim() === '' || !Number.isFinite(amount) ? null : amount } : line,
       ),
     );
+  }
+
+  function addGroupToBasket(group: ReceiptGroup) {
+    const next = [...lines];
+    for (const line of group.lines) {
+      const key = line.item.trim().toUpperCase();
+      const item = itemMap.get(key);
+      const index = next.findIndex((row) => row.key === key);
+      if (index >= 0) {
+        next[index] = { ...next[index], qty: next[index].qty + Math.max(1, line.qty) };
+      } else {
+        // An item the price log does not know yet keeps the receipt's own price,
+        // labelled in the basket as the user's number rather than a usual price.
+        next.push({ key, name: line.item, qty: Math.max(1, line.qty), price: item ? null : line.price });
+      }
+    }
+    setLines(next);
+    logInfo('Receipt added to the basket', `${group.lines.length} lines from ${group.store || 'a scan'}`);
   }
 
   function exportCsv() {
@@ -349,6 +386,14 @@ export function PricingView({
               <p className="text-[11px] text-white/35">
                 {edited > 0 ? `${edited} price${edited === 1 ? '' : 's'} edited by you` : 'at the usual prices'}
               </p>
+              {basketGap.saving > 0.005 && (
+                <p className="w-full text-[11px] text-emerald-200/70">
+                  At each item's cheapest recorded shop: {money(basketGap.cheapest, currency)} —{' '}
+                  {money(basketGap.saving, currency)} less than the usual prices.
+                  {basketGap.withoutShop.length > 0 &&
+                    ` (${basketGap.withoutShop.length} line${basketGap.withoutShop.length === 1 ? '' : 's'} with no shop on record kept the usual price.)`}
+                </p>
+              )}
               <div className="ml-auto flex gap-2">
                 <button
                   type="button"
@@ -629,6 +674,71 @@ export function PricingView({
         </Card>
       )}
 
+      {(comparisons.length > 0 || spreads.length > 0) && (
+        <Card
+          title="Cheap vs dear"
+          hint={
+            comparisons.length > 0
+              ? 'The same item at its cheapest and dearest shop, ranked by how much the gap is worth. Both prices are ones you actually paid.'
+              : 'No item in this log was bought at two different shops yet, so there is no shop-to-shop comparison to make — these are the widest swings between purchases of the same item.'
+          }
+        >
+          {comparisons.length > 0 && (
+          <ul className="divide-y divide-white/5">
+            {comparisons.map((row) => (
+              <li key={row.key} className="py-2">
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedKey(row.key)}
+                    className="min-w-0 flex-1 truncate text-left text-[12.5px] text-white/80 hover:text-white"
+                  >
+                    {row.name}
+                  </button>
+                  <span className="chip shrink-0 border-emerald-300/20 bg-emerald-300/[0.07] text-[10px] text-emerald-100">
+                    {row.cheapest.store || 'unknown'} · {money(row.cheapest.price, currency)}
+                  </span>
+                  <span className="chip shrink-0 border-rose-400/25 bg-rose-400/10 text-[10px] text-rose-200">
+                    {row.dearest.store || 'unknown'} · {money(row.dearest.price, currency)}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[10.5px] text-white/35">
+                  {money(row.spread, currency)} apart ({percent(row.spreadPct, 0)}) · usual {money(row.usual, currency)}
+                </p>
+              </li>
+            ))}
+          </ul>
+          )}
+
+          {spreads.length > 0 && (
+            <>
+              <p className="mt-3 text-[10px] uppercase tracking-[0.11em] text-white/30">
+                {comparisons.length > 0 ? 'Across purchases of one item' : 'Widest swings across purchases'}
+              </p>
+              <ul className="mt-1 divide-y divide-white/5">
+                {spreads.map((row) => (
+                  <li key={row.key} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 py-2 text-[12px]">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedKey(row.key)}
+                      className="min-w-0 flex-1 truncate text-left text-white/80 hover:text-white"
+                    >
+                      {row.name}
+                    </button>
+                    <span className="tnum shrink-0 text-[11px] text-emerald-200/80">{money(row.min, currency)}</span>
+                    <span className="shrink-0 text-white/25">→</span>
+                    <span className="tnum shrink-0 text-[11px] text-rose-200/80">{money(row.max, currency)}</span>
+                    <span className="tnum w-[128px] shrink-0 text-right text-[10.5px] text-white/35">
+                      {money(row.spread, currency)} over {row.count} buys
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </Card>
+      )}
+
       {groups.length > 0 && (
         <Card
           title="Scanned receipts"
@@ -659,6 +769,15 @@ export function PricingView({
                     </span>
                   </span>
                   <span className="tnum shrink-0 text-white/70">{money(group.total, currency)}</span>
+                  <button
+                    type="button"
+                    className="btn shrink-0 px-2 py-1 text-[11px]"
+                    onClick={() => addGroupToBasket(group)}
+                    title="Add these lines to the basket"
+                  >
+                    <Plus size={12} />
+                    Basket
+                  </button>
                   {match ? (
                     <span
                       className={`chip shrink-0 text-[10px] ${

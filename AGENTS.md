@@ -55,6 +55,9 @@ Sheet rows outside coverage are counted normally. Nothing is counted twice.
 | Pricing: the grocery price log → every item and its usual price, basket, edited prices | `src/lib/pricing.ts` → `src/components/PricingView.tsx` (read by `src/lib/usePricing.ts`) |
 | Which tab holds the grocery price log | `sheet.json` → `pricingTab` (`Grocery_Items`) read through `PRICING_TAB` in `src/lib/sheet-config.ts` |
 | Receipt OCR (photo → text → proposed lines, all editable) | `src/lib/receipt.ts` → `src/components/ReceiptSheet.tsx` |
+| Receipt layouts the parser reads (till columns, qty-first, price under the name, Arabic-Indic digits, decimal commas, discounts, no-decimal tills) | `parseReceiptText` in `src/lib/receipt.ts` (+ its fixtures in `src/lib/__tests__/receipt.test.ts`) |
+| Cheapest vs dearest shops, widest price swings, basket at cheapest shops | `priceComparisons`, `priceSpreads`, `basketCheapest` in `src/lib/pricing.ts` → `PricingView.tsx` |
+| Global search (Ctrl/⌘ K): items, merchants, months, categories | `src/components/SearchPalette.tsx` → `src/App.tsx` (`cachedPriceItems` from `usePricing`) |
 | Offline OCR engine (worker + wasm core + English model, copied at build) | `scripts/copy-ocr.mjs` → `public/ocr/` (generated, git-ignored) |
 | Price history per item, change detection, keyword categories for items | `src/lib/pricing.ts`, `src/lib/item-catalog.ts` |
 | Per-unit prices (AED per kg / L / each, read from the item name) | `parsePackSize` in `src/lib/pricing.ts` |
@@ -94,7 +97,10 @@ Sheet rows outside coverage are counted normally. Nothing is counted twice.
   category until assigned; the assignment applies to every past and future row.
 - **Repeats are kept.** Two identical statement rows stay two rows and are shown
   in Review — only a person can decide a repeat was an error.
-- **OCR proposes, the user confirms.** The receipt reader (tesseract.js, English) lists every line it extracted with an editable name, quantity and price, prints the text it read, and flags a receipt whose lines do not add up to its printed total. Nothing OCR'd reaches the totals until a person ticks it and presses Add.
+- **OCR proposes, the user confirms.** The receipt reader (tesseract.js, English) lists every line it extracted with an editable name, quantity and price, prints the text it read, and flags a receipt whose lines do not add up to its printed total. Nothing OCR'd reaches the totals until a person ticks it and presses Add. It reads the common till shapes — price on the right, quantity-first, till columns (item / qty / unit / total), unit-and-total, the price on the line under the name, Arabic-Indic digits, currency words, decimal commas, discounts — and a receipt printed with no decimal points is read in a fallback pass that says so on screen.
+- **A discount is not an item.** Discount, voucher and promo lines are never turned into products; their total is named in a warning and added back when checking the receipt's own arithmetic.
+- **A shop is one shop however it is spelled.** Price comparisons group stores by a normalised identity (`storeKey`), so “THREE STAR” and “THREE STAR MARKET” never appear as two different shops; each shop contributes its cheapest recorded price.
+- **A swing is not a shop claim.** When no item was bought at two shops, the comparison card says exactly that and shows the widest swings between purchases instead, labelled as such.
 - **A scanned receipt is local, and marked as such.** Receipt lines live in `spendlens:receipts` on the device (not written to the sheet) and every observation they add is labelled “receipt” in the item's history. Pricing ▸ Scanned receipts ▸ Send to sheet appends them to `Grocery_Items` through the Apps Script endpoint, and nothing else does.
 - **Offline first, said out loud.** The OCR engine ships inside the app (`public/ocr/`, ~24 MB: worker, wasm core, English model), so the reader works with no connection; if those files are missing it falls back to the tesseract.js CDN and the sheet says which engine read the photo.
 - **A unit price needs a size in the name.** “1.5L”, “700G”, “5Pcs” become AED per L / kg / each; an item whose name has no size shows no unit price rather than one derived from a guess.
@@ -136,7 +142,9 @@ npm run ocr:assets       # re-copy public/ocr without a full build
 npm test                 # vitest: the money maths
 ```
 
-`npm run build` runs `scripts/copy-ocr.mjs` first (`prebuild`): it copies the tesseract worker, three wasm core variants and `eng.traineddata` from the installed packages and the model beside the project into `public/ocr/` (~24 MB), which is git-ignored. That is what makes receipt reading work offline; without those files the app falls back to the tesseract.js CDN and says which engine ran. `npm test` runs the vitest suite over the money maths (receipt parsing, median/price history, pack sizes, budget pacing, receipt matching).
+`npm run build` runs `scripts/copy-ocr.mjs` first (`prebuild`): it copies the tesseract worker, three wasm core variants and `eng.traineddata` from the installed packages and the model beside the project into `public/ocr/` (~24 MB), which is git-ignored. That is what makes receipt reading work offline; without those files the app falls back to the tesseract.js CDN and says which engine ran. `npm test` runs the vitest suite over the money maths (receipt parsing across layouts, median/price history, pack sizes, shop comparisons and swings, basket cheapest total, budget pacing, receipt matching) — 46 tests at 0.2.1.
+
+Global search is Ctrl/⌘ K from anywhere. It searches the saved price list (no network call, so it covers what has been read), merchants, months and categories; ↑↓/Enter/Esc drive it, and picking an item opens that item's history in Pricing.
 
 `npm run electron:build` is slow now that the bundle carries the OCR assets (~26 MB `dist/`) — run it with a generous timeout rather than assuming a hang.
 

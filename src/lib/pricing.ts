@@ -265,6 +265,131 @@ export function buildPricingItems(
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/**
+ * How far apart the cheapest and dearest price for one item are, with the shops
+ * that charged them. Only observations with a shop count: a row that does not
+ * say where it was bought cannot prove a shop is cheap.
+ */
+export interface ShopComparison {
+  key: string;
+  name: string;
+  category: string;
+  cheapest: { store: string; price: number };
+  dearest: { store: string; price: number };
+  /** Dearest minus cheapest, in money. */
+  spread: number;
+  /** Spread against the cheapest price, 0–1+. */
+  spreadPct: number;
+  usual: number;
+}
+
+/**
+ * The same shop is written several ways in a real price log ("THREE STAR" and
+ * "THREE STAR MARKET", "K M HYPERMARKET - SP L.L.C" and "KM HYPERMARKET").
+ * This is the identity used for comparisons; the display keeps the original.
+ */
+export function storeKey(store: string): string {
+  const base = store.toUpperCase().replace(/[^A-Z0-9]+/g, '');
+  const stripped = base.replace(/(SUPERMARKET|HYPERMARKET|MARKET|LLC|LLP|COMPANY|TRADING|TRADERS|CO)$/, '');
+  return stripped.length >= 4 ? stripped : base;
+}
+
+export function priceComparisons(items: PriceItem[], limit = 12): ShopComparison[] {
+  const rows: ShopComparison[] = [];
+  for (const item of items) {
+    // Compare shops, not days: the cheapest price seen at each shop, then the
+    // widest gap between two different shops. A single shop gets no row.
+    const perStore = new Map<string, { name: string; price: number }>();
+    for (const observation of item.observations) {
+      const raw = observation.store.trim();
+      if (!raw || observation.price <= 0) continue;
+      const key = storeKey(raw);
+      const seen = perStore.get(key);
+      if (!seen || observation.price < seen.price) perStore.set(key, { name: raw, price: observation.price });
+    }
+    if (perStore.size < 2) continue;
+    const shops = [...perStore.values()].sort((a, b) => a.price - b.price);
+    const cheapStore = shops[0].name;
+    const cheapPrice = shops[0].price;
+    const dearStore = shops[shops.length - 1].name;
+    const dearPrice = shops[shops.length - 1].price;
+    if (dearPrice - cheapPrice <= 0) continue;
+    const cheapest = { store: cheapStore, price: cheapPrice };
+    const dearest = { store: dearStore, price: dearPrice };
+    rows.push({
+      key: item.key,
+      name: item.name,
+      category: item.category,
+      cheapest,
+      dearest,
+      spread: dearest.price - cheapest.price,
+      spreadPct: (dearest.price - cheapest.price) / cheapest.price,
+      usual: item.price,
+    });
+  }
+  return rows.sort((a, b) => b.spreadPct - a.spreadPct).slice(0, limit);
+}
+
+/**
+ * The widest price swings for one item across its own purchases — useful when a
+ * log has no item bought at two shops to compare. Not a shop claim: it is the
+ * same item at the same shops on different days.
+ */
+export interface PriceSpread {
+  key: string;
+  name: string;
+  category: string;
+  min: number;
+  max: number;
+  spread: number;
+  spreadPct: number;
+  count: number;
+}
+
+export function priceSpreads(items: PriceItem[], limit = 10): PriceSpread[] {
+  return items
+    .filter((item) => item.count > 1 && item.max - item.min > 0.005)
+    .map((item) => ({
+      key: item.key,
+      name: item.name,
+      category: item.category,
+      min: item.min,
+      max: item.max,
+      spread: item.max - item.min,
+      spreadPct: (item.max - item.min) / item.min,
+      count: item.count,
+    }))
+    .sort((a, b) => b.spreadPct - a.spreadPct)
+    .slice(0, limit);
+}
+
+/**
+ * What the basket would cost at each item's cheapest known shop, against the
+ * usual prices. A line whose price the user typed over keeps their number;
+ * an item with no recorded shop is left at its usual price and named.
+ */
+export function basketCheapest(
+  lines: BasketLine[],
+  items: Map<string, PriceItem>,
+): { usual: number; cheapest: number; saving: number; withoutShop: string[] } {
+  let usual = 0;
+  let cheapest = 0;
+  const withoutShop: string[] = [];
+  for (const line of lines) {
+    const item = items.get(line.key);
+    const unit = line.price ?? item?.price ?? 0;
+    usual += unit * line.qty;
+    if (line.price === null && item?.cheapest) {
+      cheapest += item.cheapest.price * line.qty;
+      if (!item.cheapest.store) withoutShop.push(line.name);
+    } else {
+      cheapest += unit * line.qty;
+      if (!item) withoutShop.push(line.name);
+    }
+  }
+  return { usual, cheapest, saving: usual - cheapest, withoutShop };
+}
+
 export interface BasketLine {
   key: string;
   name: string;

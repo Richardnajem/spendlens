@@ -39,6 +39,50 @@ describe('parseReceiptText', () => {
     expect(parsed.total).toBe(10.5);
   });
 
+  it('reads a till column layout: item, quantity, unit price, line total', () => {
+    const parsed = parseReceiptText('SHOP\nBREAD BUN 2 14.00 28.00\nTOTAL 28.00');
+    expect(parsed.lines[0]).toMatchObject({ name: 'BREAD BUN', qty: 2, price: 14 });
+    expect(parsed.warnings).toEqual([]);
+  });
+
+  it('reads a unit price and line total with the quantity left out', () => {
+    const parsed = parseReceiptText('SHOP\nMILK 1L 7.25 14.50\nTOTAL 14.50');
+    expect(parsed.lines[0]).toMatchObject({ name: 'MILK 1L', qty: 2, price: 7.25 });
+  });
+
+  it('reads a price printed on the line under the name', () => {
+    const parsed = parseReceiptText('SHOP\nBREAD BUN\n14.00\nMILK 1L\n7.25\nTOTAL 21.25');
+    expect(parsed.lines).toHaveLength(2);
+    expect(parsed.lines[0]).toMatchObject({ name: 'BREAD BUN', price: 14 });
+    expect(parsed.lines[1]).toMatchObject({ name: 'MILK 1L', price: 7.25 });
+  });
+
+  it('reads Arabic-Indic digits, currency words and decimal commas', () => {
+    const parsed = parseReceiptText('SHOP\nBREAD ١٤.٠٠ AED\nMILK 1L 7,25 Dhs\nTOTAL 21,25');
+    expect(parsed.lines[0]).toMatchObject({ name: 'BREAD', price: 14 });
+    expect(parsed.lines[1]).toMatchObject({ name: 'MILK 1L', price: 7.25 });
+    expect(parsed.total).toBe(21.25);
+  });
+
+  it('reads a receipt printed without decimal points, and says so', () => {
+    const parsed = parseReceiptText('SHOP\nBREAD BUN 14\nMILK 1L 7\nTOTAL 21');
+    expect(parsed.lines.map((line) => line.price)).toEqual([14, 7]);
+    expect(parsed.warnings.some((warning) => warning.includes('no decimal point'))).toBe(true);
+  });
+
+  it('accounts for a discount instead of calling the receipt wrong', () => {
+    const parsed = parseReceiptText('SHOP\nBREAD 20.00\nMILK 5.00\nDISCOUNT -2.50\nTOTAL 22.50');
+    expect(parsed.discounts).toBe(2.5);
+    expect(parsed.lines).toHaveLength(2);
+    expect(parsed.warnings.some((warning) => warning.includes('discounts'))).toBe(true);
+    expect(parsed.warnings.some((warning) => warning.includes('check the lines'))).toBe(false);
+  });
+
+  it('keeps a grocery name that starts with a quantity', () => {
+    const parsed = parseReceiptText('SHOP\n7 DAYS CROISSANT 2.50\nTOTAL 2.50');
+    expect(parsed.lines[0]).toMatchObject({ name: '7 DAYS CROISSANT', qty: 1, price: 2.5 });
+  });
+
   it('says so when nothing priced could be read', () => {
     const parsed = parseReceiptText('SHOP\nTHANK YOU');
     expect(parsed.lines).toHaveLength(0);

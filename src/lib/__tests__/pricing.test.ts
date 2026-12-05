@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { buildPricingItems, parsePackSize, parsePricing, unitSuffix } from '../pricing';
+import {
+  basketCheapest,
+  buildPricingItems,
+  parsePackSize,
+  parsePricing,
+  priceComparisons,
+  priceSpreads,
+  unitSuffix,
+} from '../pricing';
 
 const CSV = [
   '04/02/2026,BREAD BUN,THREE STAR,14.00,Bakery',
@@ -53,6 +61,86 @@ describe('buildPricingItems', () => {
     expect(bread.size).toBeNull();
     expect(bread.unitPrice).toBeNull();
     expect(bread.cheapestUnit).toBeNull();
+  });
+});
+
+describe('priceComparisons', () => {
+  it('compares different shops, never the same shop twice', () => {
+    const { observations } = parsePricing(
+      [
+        '01/01/2026,PEPSI 1.5L,KM HYPERMARKET,1.40,Drinks',
+        '05/01/2026,PEPSI 1.5L,KM HYPERMARKET,9.00,Drinks',
+        '07/01/2026,PEPSI 1.5L,CARREFOUR,3.00,Drinks',
+      ].join('\r\n'),
+    );
+    const [row] = priceComparisons(buildPricingItems(observations));
+    // Each shop contributes its cheapest price once; the 9.00 at KM is not
+    // compared with the 1.40 at KM.
+    expect(row.cheapest).toEqual({ store: 'KM HYPERMARKET', price: 1.4 });
+    expect(row.dearest).toEqual({ store: 'CARREFOUR', price: 3 });
+    expect(row.cheapest.store).not.toBe(row.dearest.store);
+  });
+
+  it('treats two spellings of one shop as one shop', () => {
+    const { observations } = parsePricing(
+      [
+        '01/01/2026,BREAD BUN,THREE STAR MARKET,14.00,Bakery',
+        '05/01/2026,BREAD BUN,THREE STAR,4.00,Bakery',
+        '06/01/2026,BREAD BUN,THREE STAR MARKET,4.00,Bakery',
+      ].join('\r\n'),
+    );
+    expect(priceComparisons(buildPricingItems(observations))).toHaveLength(0);
+  });
+
+  it('leaves out an item that was only ever bought at one shop', () => {
+    const { observations } = parsePricing(
+      ['01/01/2026,PEPSI 1.5L,KM HYPERMARKET,1.40,Drinks', '05/01/2026,PEPSI 1.5L,KM HYPERMARKET,9.00,Drinks'].join('\r\n'),
+    );
+    expect(priceComparisons(buildPricingItems(observations))).toHaveLength(0);
+  });
+});
+
+describe('priceSpreads', () => {
+  it('reports the widest swings for one item, largest share first', () => {
+    const { observations } = parsePricing(
+      [
+        '01/01/2026,BREAD BUN,THREE STAR,4.00,Bakery',
+        '05/01/2026,BREAD BUN,THREE STAR,14.00,Bakery',
+        '06/01/2026,MILK 1L,THREE STAR,7.00,Misc',
+        '07/01/2026,MILK 1L,THREE STAR,7.20,Misc',
+        '08/01/2026,SALT,THREE STAR,2.00,Misc',
+      ].join('\r\n'),
+    );
+    const rows = priceSpreads(buildPricingItems(observations));
+    expect(rows[0]).toMatchObject({ name: 'BREAD BUN', min: 4, max: 14, count: 2 });
+    expect(rows[0].spreadPct).toBeCloseTo(2.5, 5);
+    // One purchase has no swing to report.
+    expect(rows.map((row) => row.name)).not.toContain('SALT');
+  });
+});
+
+describe('basketCheapest', () => {
+  it('prices the basket at each item\u2019s cheapest shop and reports the saving', () => {
+    const { observations } = parsePricing(
+      [
+        '01/01/2026,PEPSI 1.5L,KM HYPERMARKET,6.00,Drinks',
+        '03/01/2026,PEPSI 1.5L,CARREFOUR,4.00,Drinks',
+      ].join('\r\n'),
+    );
+    const items = new Map(buildPricingItems(observations).map((item) => [item.key, item]));
+    const lines = [{ key: 'PEPSI 1.5L', name: 'PEPSI 1.5L', qty: 2, price: null }];
+    const gap = basketCheapest(lines, items);
+    expect(gap.usual).toBe(10);
+    expect(gap.cheapest).toBe(8);
+    expect(gap.saving).toBe(2);
+  });
+
+  it('keeps a price the user typed over', () => {
+    const items = new Map<string, ReturnType<typeof buildPricingItems>[number]>();
+    const gap = basketCheapest([{ key: 'X', name: 'X', qty: 3, price: 2 }], items);
+    expect(gap.usual).toBe(6);
+    expect(gap.cheapest).toBe(6);
+    expect(gap.withoutShop).toEqual(['X']);
   });
 });
 

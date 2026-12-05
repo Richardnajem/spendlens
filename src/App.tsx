@@ -8,6 +8,7 @@ import {
   PieChart,
   ReceiptText,
   RefreshCw,
+  Search,
   SlidersHorizontal,
   ScrollText,
   Tags,
@@ -19,6 +20,9 @@ import { analyse, type MonthFilter } from './lib/analytics';
 import { budgetSummary } from './lib/budgets';
 import { findSubscriptions } from './lib/subscriptions';
 import { categoryOf } from './lib/parse';
+import { CATEGORIES } from './lib/catalog';
+import { cachedPriceItems } from './lib/usePricing';
+import { SearchPalette } from './components/SearchPalette';
 import { compact, monthLabel, relativeTime } from './lib/format';
 import { error as logError, errorCount, info as logInfo, subscribeLogs } from './lib/logger';
 import { appendPrices, appendTransactions } from './lib/proxy';
@@ -122,6 +126,8 @@ export default function App() {
   const [receipts, setReceipts] = useState<StoredReceiptEntry[]>(() => loadReceipts());
   const [itemCategories, setItemCategories] = useState<Record<string, string>>(() => loadItemCategories());
   const [watchlist, setWatchlist] = useState<WatchEntry[]>(() => loadWatch());
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [pricingFocus, setPricingFocus] = useState<string | null>(null);
   const [lock, setLock] = useState<LockConfig | null>(() => loadLock());
   const [unlocked, setUnlocked] = useState(() => {
     try {
@@ -246,7 +252,14 @@ export default function App() {
   // 1–6 switch tabs, / jumps to the search box. Nothing fires while you are typing.
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
+      // Ctrl/⌘ K opens the search from anywhere, including inside a field.
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setSearchOpen((open) => !open);
+        return;
+      }
       if (event.metaKey || event.ctrlKey || event.altKey) return;
+
       const target = event.target as HTMLElement | null;
       if (
         target &&
@@ -296,6 +309,21 @@ export default function App() {
   const subscriptions = useMemo(
     () => findSubscriptions(ledger.transactions, overrides, rules),
     [ledger.transactions, overrides, rules],
+  );
+
+  const searchItems = useMemo(
+    () =>
+      cachedPriceItems(
+        receipts.map((entry) => ({
+          item: entry.item,
+          price: entry.price,
+          qty: entry.qty,
+          store: entry.store,
+          day: entry.day,
+        })),
+        itemCategories,
+      ),
+    [receipts, itemCategories],
   );
 
   const merchants = useMemo(() => {
@@ -484,6 +512,15 @@ export default function App() {
                   </span>
                   <button
                     type="button"
+                    onClick={() => setSearchOpen(true)}
+                    className="btn px-2.5 py-2"
+                    aria-label="Search everything"
+                    title="Search items, shops, merchants, months (Ctrl/⌘ K)"
+                  >
+                    <Search size={15} />
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setCaptureOpen(true)}
                     className="btn px-2.5 py-2"
                     aria-label="Capture a bank alert"
@@ -647,6 +684,8 @@ export default function App() {
                 canPush={Boolean(settings.proxyUrl)}
                 onPushReceipts={() => void pushReceipts()}
                 onOpenSettings={() => setView('settings')}
+                focusKey={pricingFocus}
+                onFocusHandled={() => setPricingFocus(null)}
               />
             )}
             {view === 'plan' && (
@@ -716,6 +755,26 @@ export default function App() {
           onClose={() => setCatTarget(null)}
         />
       )}
+
+      <SearchPalette
+        open={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        items={searchItems}
+        merchants={merchants}
+        months={analysis.months}
+        categories={CATEGORIES}
+        currency={settings.currency}
+        onPickItem={(key) => {
+          setView('pricing');
+          setPricingFocus(key);
+        }}
+        onPickMerchant={openMerchant}
+        onPickMonth={(picked) => {
+          setMonth(picked as MonthFilter);
+          setView('overview');
+        }}
+        onPickCategory={openCategory}
+      />
 
       {logsOpen && <LogsDrawer onClose={() => setLogsOpen(false)} />}
 
