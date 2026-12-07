@@ -75,7 +75,9 @@ echo.
 echo [3/5] Android APK (debug)
 call npx cap sync android
 if errorlevel 1 goto :fail
-call android\gradlew.bat -p android assembleDebug
+REM The project's own script runs gradlew through cmd AND copies the result to
+REM SpendLens-<version>-debug.apk, which is the file the release attaches.
+call node scripts\build-android.cjs
 if errorlevel 1 goto :fail
 
 if "%BUILDONLY%"=="1" goto :built
