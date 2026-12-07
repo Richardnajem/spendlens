@@ -205,9 +205,12 @@ export function parseReceiptText(text: string): ParsedReceipt {
   let store: string | null = null;
   let pendingName: string | null = null;
 
-  for (const original of raw) {
-    const line = clean(original);
-    if (!line) continue;
+  // Cleaned once, so a name can look at the line below it before it is claimed
+  // as the shop's name.
+  const cleaned = raw.map(clean).filter(Boolean);
+
+  for (let index = 0; index < cleaned.length; index += 1) {
+    const line = cleaned[index];
     if (!day) day = parseReceiptDay(line);
 
     if (TOTAL_LINE.test(line) && !SUBTOTAL_LINE.test(line)) {
@@ -251,11 +254,21 @@ export function parseReceiptText(text: string): ParsedReceipt {
 
     // A name with nothing priced after it, waiting for the line below.
     if (isName(line) && !/\d{1,5}[.,]\d{2}/.test(line)) {
-      if (!store && /^[A-Za-z][A-Za-z &'.\-/]{2,40}$/.test(line) && !/\d{3,}/.test(line)) {
-        store = line;
-      } else {
-        pendingName = line;
-      }
+      const next = cleaned[index + 1] ?? '';
+      const pricedBelow = new RegExp(String.raw`^${MONEY}\s*[A-Z]?$`).test(next);
+      // Only an unpriced name across the top can be the shop. A name with its
+      // price on the line below is an item — claiming it as the shop would lose
+      // a real purchase ("BREAD BUN" / "14.00").
+      const isShop =
+        !store &&
+        lines.length === 0 &&
+        !pendingName &&
+        index <= 2 &&
+        !pricedBelow &&
+        !/\d{3,}/.test(line) &&
+        /^[A-Za-z][A-Za-z &'.\-/]{2,40}$/.test(line);
+      if (isShop) store = line;
+      else pendingName = line;
       continue;
     }
   }

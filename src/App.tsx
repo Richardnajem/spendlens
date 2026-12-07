@@ -27,6 +27,7 @@ import { compact, monthLabel, relativeTime } from './lib/format';
 import { error as logError, errorCount, info as logInfo, subscribeLogs } from './lib/logger';
 import { appendPrices, appendTransactions } from './lib/proxy';
 import { PRICING_TAB } from './lib/sheet-config';
+import { markReceiptsPushed, unsentReceipts } from './lib/receipt-match';
 import type { PriceItem } from './lib/pricing';
 import type { CategoryId } from './lib/types';
 import { Overview } from './components/Overview';
@@ -211,10 +212,15 @@ export default function App() {
       setView('settings');
       return;
     }
+    const pending = unsentReceipts(receipts);
+    if (pending.length === 0) {
+      logInfo(`Receipt lines sent to “${PRICING_TAB}”`, `Nothing new to send — all ${receipts.length} lines already went`);
+      return;
+    }
     try {
       const count = await appendPrices(
         { url: settings.proxyUrl, token: settings.proxyToken },
-        receipts.map((entry) => ({
+        pending.map((entry) => ({
           day: entry.day,
           item: entry.item,
           store: entry.store,
@@ -222,7 +228,16 @@ export default function App() {
           category: itemCategories[entry.item.toUpperCase()] ?? '',
         })),
       );
-      logInfo(`Receipt lines sent to “${PRICING_TAB}”`, `${count} rows appended`);
+      // Only the lines that actually went are marked, so a failed send can be retried.
+      setReceipts((previous) => {
+        const next = markReceiptsPushed(previous, pending.map((entry) => entry.id));
+        saveReceipts(next);
+        return next;
+      });
+      logInfo(
+        `Receipt lines sent to “${PRICING_TAB}”`,
+        `${pending.length} new · ${receipts.length - pending.length} already sent · ${count} rows appended`,
+      );
     } catch (cause) {
       logError('Sending the receipt lines failed', cause instanceof Error ? cause.message : String(cause));
       setLogsOpen(true);
@@ -249,7 +264,7 @@ export default function App() {
     }
   }, [view, month]);
 
-  // 1–6 switch tabs, / jumps to the search box. Nothing fires while you are typing.
+  // 1–8 switch tabs, / jumps to the search box. Nothing fires while you are typing.
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       // Ctrl/⌘ K opens the search from anywhere, including inside a field.

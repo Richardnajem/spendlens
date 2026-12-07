@@ -609,7 +609,7 @@ export function PricingView({
         </p>
       </Card>
 
-      {groups.length > 0 && (
+      {watchlist.length > 0 && (
         <Card
           title={alerts > 0 ? `Watching · ${alerts} above your line` : 'Watching'}
           hint="Items you starred, with the last price paid. A watch price is your own line: it is not a guess about what the item should cost."

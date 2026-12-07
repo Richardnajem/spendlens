@@ -105,6 +105,8 @@ Sheet rows outside coverage are counted normally. Nothing is counted twice.
 - **Offline first, said out loud.** The OCR engine ships inside the app (`public/ocr/`, ~24 MB: worker, wasm core, English model), so the reader works with no connection; if those files are missing it falls back to the tesseract.js CDN and the sheet says which engine read the photo.
 - **A unit price needs a size in the name.** “1.5L”, “700G”, “5Pcs” become AED per L / kg / each; an item whose name has no size shows no unit price rather than one derived from a guess.
 - **A receipt is evidenced by a card row, not assumed.** A scan is matched to a purchase within three days whose amount equals its total; anything else reads “no card row matches” and is still listed.
+- **One Add is one receipt.** Every line added in one press shares a `scanId`, and `groupReceipts` keys on it, so two scans at the same shop on the same day stay two totals instead of merging into one that matches nothing. Entries saved before scan ids fall back to shop + day.
+- **A receipt line is sent to the sheet once.** `unsentReceipts` / `markReceiptsPushed` in `receipt-match.ts` let Pricing ▸ Send to sheet append only the lines that have never gone, and only mark them after the endpoint confirms; pressing it again reports "nothing new", so the tab's medians are not corrupted by duplicate rows.
 - **A watch price is your line, not a valuation.** A starred item alerts at the price you typed (or at 10% above its usual when you typed none); it never claims to know what the item should cost.
 - **What-if stays hypothetical.** Plan's sliders compute a saving from this month's spend and change no row, no budget and no stored figure; the label says so.
 - **Carry-over is never applied silently.** Last month's surplus is listed, but the budget you set is the budget for every month.
@@ -142,7 +144,7 @@ npm run ocr:assets       # re-copy public/ocr without a full build
 npm test                 # vitest: the money maths
 ```
 
-`npm run build` runs `scripts/copy-ocr.mjs` first (`prebuild`): it copies the tesseract worker, three wasm core variants and `eng.traineddata` from the installed packages and the model beside the project into `public/ocr/` (~24 MB), which is git-ignored. That is what makes receipt reading work offline; without those files the app falls back to the tesseract.js CDN and says which engine ran. `npm test` runs the vitest suite over the money maths (receipt parsing across layouts, median/price history, pack sizes, shop comparisons and swings, basket cheapest total, budget pacing, receipt matching) — 46 tests at 0.2.1.
+`npm run build` runs `scripts/copy-ocr.mjs` first (`prebuild`): it copies the tesseract worker, three wasm core variants and `eng.traineddata` from the installed packages and the model beside the project into `public/ocr/` (~24 MB), which is git-ignored. That is what makes receipt reading work offline; without those files the app falls back to the tesseract.js CDN and says which engine ran. `npm test` runs the vitest suite over the money maths (receipt parsing across layouts, median/price history, pack sizes, shop comparisons and swings, basket cheapest total, budget pacing, receipt matching) — 52 tests at 0.2.2.
 
 Global search is Ctrl/⌘ K from anywhere. It searches the saved price list (no network call, so it covers what has been read), merchants, months and categories; ↑↓/Enter/Esc drive it, and picking an item opens that item's history in Pricing.
 

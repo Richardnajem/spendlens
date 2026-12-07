@@ -116,12 +116,16 @@ export function savePricingBasket(lines: StoredBasketLine[]): void {
 /** A receipt line the user confirmed, kept beside the sheet's rows (not in it). */
 export interface StoredReceiptEntry {
   id: string;
+  /** One id per Add, so two scans at the same shop on one day stay apart. */
+  scanId?: string;
   item: string;
   price: number;
   qty: number;
   store: string;
   day: string | null;
   addedAt: number;
+  /** When this line was last written to the sheet; absent = never sent. */
+  pushedAt?: number;
 }
 
 export function loadReceipts(): StoredReceiptEntry[] {

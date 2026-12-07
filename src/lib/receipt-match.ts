@@ -14,7 +14,11 @@ export interface ReceiptGroup {
 export function groupReceipts(entries: StoredReceiptEntry[]): ReceiptGroup[] {
   const groups = new Map<string, ReceiptGroup>();
   for (const entry of entries) {
-    const key = `${entry.store.trim().toUpperCase()}|${entry.day ?? 'no-day'}`;
+    // A scan id keeps two separate receipts from the same shop on the same day
+    // apart. Entries saved before scan ids fall back to shop + day.
+    const key = entry.scanId
+      ? `scan:${entry.scanId}`
+      : `${entry.store.trim().toUpperCase()}|${entry.day ?? 'no-day'}`;
     const group = groups.get(key) ?? {
       id: key,
       store: entry.store.trim(),
@@ -27,6 +31,21 @@ export function groupReceipts(entries: StoredReceiptEntry[]): ReceiptGroup[] {
     groups.set(key, group);
   }
   return [...groups.values()].sort((a, b) => (b.day ?? '').localeCompare(a.day ?? ''));
+}
+
+/** The lines that have not been written to the sheet yet. */
+export function unsentReceipts(entries: StoredReceiptEntry[]): StoredReceiptEntry[] {
+  return entries.filter((entry) => !entry.pushedAt);
+}
+
+/** Marks lines as sent, so pressing Send again cannot append them twice. */
+export function markReceiptsPushed(
+  entries: StoredReceiptEntry[],
+  ids: string[],
+  at = Date.now(),
+): StoredReceiptEntry[] {
+  const sent = new Set(ids);
+  return entries.map((entry) => (sent.has(entry.id) ? { ...entry, pushedAt: at } : entry));
 }
 
 function dayDistance(a: string, b: string): number {

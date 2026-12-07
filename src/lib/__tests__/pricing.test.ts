@@ -6,6 +6,7 @@ import {
   parsePricing,
   priceComparisons,
   priceSpreads,
+  storeKey,
   unitSuffix,
 } from '../pricing';
 
@@ -97,6 +98,18 @@ describe('priceComparisons', () => {
       ['01/01/2026,PEPSI 1.5L,KM HYPERMARKET,1.40,Drinks', '05/01/2026,PEPSI 1.5L,KM HYPERMARKET,9.00,Drinks'].join('\r\n'),
     );
     expect(priceComparisons(buildPricingItems(observations))).toHaveLength(0);
+  });
+});
+
+describe('storeKey', () => {
+  it('strips a whole trailing suffix chain, not just the last word', () => {
+    expect(storeKey('K M HYPERMARKET - SP L.L.C')).toBe(storeKey('KM HYPERMARKET'));
+    expect(storeKey('THREE STAR MARKET')).toBe(storeKey('THREE STAR'));
+  });
+
+  it('never strips so much that the shop loses its identity', () => {
+    expect(storeKey('KM HYPERMARKET')).toBe('KMHYPERMARKET');
+    expect(storeKey('MARKET')).toBe('MARKET');
   });
 });
 

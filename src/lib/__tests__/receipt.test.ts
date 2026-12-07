@@ -90,6 +90,21 @@ describe('parseReceiptText', () => {
   });
 });
 
+describe('parseReceiptText · the shop is not a stolen item', () => {
+  it('keeps a first item whose price is on the line below', () => {
+    const parsed = parseReceiptText('BREAD BUN\n14.00\nMILK 1L\n7.25');
+    expect(parsed.store).toBeNull();
+    expect(parsed.lines.map((line) => line.name)).toEqual(['BREAD BUN', 'MILK 1L']);
+    expect(parsed.lines.map((line) => line.price)).toEqual([14, 7.25]);
+  });
+
+  it('still reads a shop name printed above the first item', () => {
+    const parsed = parseReceiptText('THREE STAR MARKET\nMILK 1L\n7.25');
+    expect(parsed.store).toBe('THREE STAR MARKET');
+    expect(parsed.lines.map((line) => line.name)).toEqual(['MILK 1L']);
+  });
+});
+
 describe('parseReceiptDay', () => {
   it('reads the log convention day-first', () => {
     expect(parseReceiptDay('13/02/2026')).toBe('2026-02-13');

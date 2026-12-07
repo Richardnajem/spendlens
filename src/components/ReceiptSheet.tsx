@@ -42,7 +42,11 @@ export function ReceiptSheet({
     setRawText('');
     setError(null);
     setPhase('idle');
-    setPreview(next ? URL.createObjectURL(next) : null);
+    setEngine(null);
+    setPreview((previous) => {
+      if (previous) URL.revokeObjectURL(previous);
+      return next ? URL.createObjectURL(next) : null;
+    });
   }
 
   async function read() {
@@ -86,8 +90,12 @@ export function ReceiptSheet({
       setError('Tick at least one line with a name and a price.');
       return;
     }
+    // One id for this Add: two receipts from the same shop on the same day must
+    // stay two receipts, not one merged total.
+    const scanId = `scan-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
     const entries: StoredReceiptEntry[] = ready.map((row, index) => ({
       id: `${Date.now()}-${index}-${Math.random().toString(36).slice(2, 7)}`,
+      scanId,
       item: row.name.trim(),
       price: row.price,
       qty: Math.max(1, Math.round(row.qty)),

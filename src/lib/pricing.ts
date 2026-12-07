@@ -290,8 +290,16 @@ export interface ShopComparison {
  */
 export function storeKey(store: string): string {
   const base = store.toUpperCase().replace(/[^A-Z0-9]+/g, '');
-  const stripped = base.replace(/(SUPERMARKET|HYPERMARKET|MARKET|LLC|LLP|COMPANY|TRADING|TRADERS|CO)$/, '');
-  return stripped.length >= 4 ? stripped : base;
+  // A trading name can end in several of these at once ("… - SP L.L.C"), so
+  // strip them one at a time, and never strip so much that the identity is lost
+  // ("KM HYPERMARKET" must not become "KM").
+  let key = base;
+  for (;;) {
+    const next = key.replace(/(SUPERMARKET|HYPERMARKET|MARKET|LLC|LLP|LTD|COMPANY|TRADING|TRADERS|EST|CO|SP)$/, '');
+    if (next === key || next.length < 4) break;
+    key = next;
+  }
+  return key;
 }
 
 export function priceComparisons(items: PriceItem[], limit = 12): ShopComparison[] {

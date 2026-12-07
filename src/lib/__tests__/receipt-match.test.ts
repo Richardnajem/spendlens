@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { groupReceipts, matchReceipt } from '../receipt-match';
+import { groupReceipts, markReceiptsPushed, matchReceipt, unsentReceipts } from '../receipt-match';
 import type { StoredReceiptEntry } from '../storage';
 import type { Txn } from '../types';
 
@@ -41,6 +41,28 @@ describe('groupReceipts', () => {
     const threeStar = groups.find((group) => group.store === 'THREE STAR MARKET')!;
     expect(threeStar.total).toBeCloseTo(21.25, 5);
     expect(threeStar.lines).toHaveLength(2);
+  });
+
+  it('keeps two scans at one shop on one day as two receipts', () => {
+    const groups = groupReceipts([
+      entry({ id: '1', scanId: 'scan-a', price: 10 }),
+      entry({ id: '2', scanId: 'scan-a', price: 12 }),
+      entry({ id: '3', scanId: 'scan-b', price: 31.25 }),
+    ]);
+    expect(groups).toHaveLength(2);
+    expect(groups.map((group) => group.total).sort((a, b) => a - b)).toEqual([22, 31.25]);
+  });
+});
+
+describe('sending to the sheet', () => {
+  it('sends only the lines that have never gone, then marks them', () => {
+    const entries = [entry({ id: '1' }), entry({ id: '2', pushedAt: 1000 }), entry({ id: '3' })];
+    const pending = unsentReceipts(entries);
+    expect(pending.map((row) => row.id)).toEqual(['1', '3']);
+    const marked = markReceiptsPushed(entries, pending.map((row) => row.id), 2000);
+    expect(unsentReceipts(marked)).toHaveLength(0);
+    // A line sent earlier keeps its original timestamp.
+    expect(marked.find((row) => row.id === '2')?.pushedAt).toBe(1000);
   });
 });
 
