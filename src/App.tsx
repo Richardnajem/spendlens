@@ -64,6 +64,7 @@ import { CategoryMenu, type MerchantTarget } from './components/CategoryMenu';
 import { LogsDrawer } from './components/LogsDrawer';
 import { MobileMore } from './components/MobileMore';
 import { Pill } from './components/ui';
+import { PeriodMenu } from './components/PeriodMenu';
 
 const NAV = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -608,7 +609,14 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="no-scrollbar mt-3 flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              {/* Phone/tablet: the period is a dropdown on its own line — the
+                  old strip of month pills needed a sideways swipe that cut the
+                  next month off, and it never showed the year. Desktop keeps
+                  the strip; it uses the header's width well. */}
+              <div className="mt-2.5 lg:hidden">
+                <PeriodMenu month={month} current={monthText} months={analysis.months} onSelect={setMonth} />
+              </div>
+              <div className="no-scrollbar mt-3 hidden items-center gap-1.5 overflow-x-auto pb-0.5 lg:flex">
                 <Pill active={month === 'all'} onClick={() => setMonth('all')}>
                   All time
                 </Pill>

@@ -205,8 +205,8 @@ bars. What that means in practice, and where each piece lives:
   shrank the whole app to 96 % and pushed the fixed bottom bar 28 px below the
   visible bottom — the app looked "not fitting". `.glass` and `.grid > *` now
   carry `min-width: 0` in `src/index.css`, so cards reflow instead of widening
-  the page. Never add a blanket `min-width: 0` to *all* flex children: the month
-  and filter chips live in a horizontal scroller and shrink to unreadable pills.
+  the page. Never add a blanket `min-width: 0` to *all* flex children: the filter
+  chips live in a horizontal scroller and shrink to unreadable pills.
   The dense tables drop secondary columns below `sm:` (`MonthlySheet`,
   `PricingView`, `Breakdown`) — the data is still there from tablet width up.
   `node tmp/phone-audit.mjs` screenshots every screen at 412×915 and prints
@@ -223,6 +223,13 @@ bars. What that means in practice, and where each piece lives:
   padding on an ancestor scrolls away and leaves the title under the clock and
   the camera cutout. `.app-shell` adds the left/right insets for landscape and
   the `100dvh` height.
+- **The period is a dropdown on a phone (0.2.7).** The month strip needed a
+  sideways swipe, cut the next month off and never showed the year. Below `lg`
+  `src/components/PeriodMenu.tsx` replaces it with one button on its own line
+  under the title; it opens a list of every period with its total, closes on
+  Escape or a tap outside. The strip itself stays for desktop only, so the
+  sticky header is 120 dp on a phone instead of 190. Keep the button on that
+  line: putting it in the title row squeezes the title into an ellipsis.
 - **Navigation.** Four tabs (Overview, Months, Activity, Pricing) plus **More**,
   which opens a sheet with Breakdown, Review, Plan, Settings, Capture, Report and
   Logs. Eight tabs in a 411 dp bar gave each label 51 dp and 9.5 px type; the
