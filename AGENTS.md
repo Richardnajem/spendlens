@@ -200,9 +200,26 @@ SVG, never the PNGs.
 The APK is loaded edge to edge on Android 15+, so the layout owns the system
 bars. What that means in practice, and where each piece lives:
 
+- **Nothing may be wider than the screen (0.2.6).** One card whose content could
+  not shrink widened the page to 429 px on a 412 px phone; the browser then
+  shrank the whole app to 96 % and pushed the fixed bottom bar 28 px below the
+  visible bottom — the app looked "not fitting". `.glass` and `.grid > *` now
+  carry `min-width: 0` in `src/index.css`, so cards reflow instead of widening
+  the page. Never add a blanket `min-width: 0` to *all* flex children: the month
+  and filter chips live in a horizontal scroller and shrink to unreadable pills.
+  The dense tables drop secondary columns below `sm:` (`MonthlySheet`,
+  `PricingView`, `Breakdown`) — the data is still there from tablet width up.
+  `node tmp/phone-audit.mjs` screenshots every screen at 412×915 and prints
+  `docScroll`, `innerWidth` and the bar's bottom; both widths must read 412 and
+  the bar's bottom must stay under 915.
 - **Safe area.** `index.html` keeps `viewport-fit=cover`; `.app-header` in
-  `src/index.css` carries `padding-top: env(safe-area-inset-top)` and the bottom
-  bar carries the bottom inset. The inset must sit on the sticky header itself —
+  `src/index.css` carries `padding-top` and the bottom bar carries the bottom
+  inset. Capacitor writes the insets as `--safe-area-inset-*` variables, so both
+  the header and the bar read `max(env(…), var(--safe-area-inset-…))`; on WebViews
+  below 140 Capacitor zeroes the variable while padding the view natively, so the
+  pair never double-counts. `node tmp/safe-area-check.mjs` sets 34 dp / 24 dp and
+  proves the title clears the status bar and the bar clears the gesture bar.
+  Full-screen overlays use the `.safe-top` / `.safe-bottom` utilities. The inset must sit on the sticky header itself —
   padding on an ancestor scrolls away and leaves the title under the clock and
   the camera cutout. `.app-shell` adds the left/right insets for landscape and
   the `100dvh` height.

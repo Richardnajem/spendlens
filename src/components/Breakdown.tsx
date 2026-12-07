@@ -237,13 +237,15 @@ export function Breakdown({ analysis, subscriptions, currency, onMerchant, onCat
           <Empty>No merchants yet.</Empty>
         ) : (
           <div className="-mx-1 overflow-x-auto">
-            <table className="w-full min-w-[520px] border-collapse text-left">
+            {/* Phone keeps merchant, category and total; counts and the typical
+              * payment size appear from tablet width up. */}
+            <table className="w-full border-collapse text-left sm:min-w-[520px]">
               <thead>
                 <tr className="text-[10px] uppercase tracking-[0.11em] text-white/30">
                   <th className="px-1.5 pb-2 font-medium">Merchant</th>
                   <th className="px-1.5 pb-2 font-medium">Category</th>
-                  <th className="px-1.5 pb-2 text-right font-medium">Pmts</th>
-                  <th className="px-1.5 pb-2 text-right font-medium">Typical</th>
+                  <th className="hidden px-1.5 pb-2 text-right font-medium sm:table-cell">Pmts</th>
+                  <th className="hidden px-1.5 pb-2 text-right font-medium sm:table-cell">Typical</th>
                   <th className="px-1.5 pb-2 text-right font-medium">Total</th>
                 </tr>
               </thead>
@@ -272,8 +274,8 @@ export function Breakdown({ analysis, subscriptions, currency, onMerchant, onCat
                           {category?.short ?? 'Unsorted'}
                         </button>
                       </td>
-                      <td className="tnum px-1.5 py-2 text-right text-[12px] text-white/45">{merchant.count}</td>
-                      <td className="tnum px-1.5 py-2 text-right text-[12px] text-white/45">
+                      <td className="tnum hidden px-1.5 py-2 text-right text-[12px] text-white/45 sm:table-cell">{merchant.count}</td>
+                      <td className="tnum hidden px-1.5 py-2 text-right text-[12px] text-white/45 sm:table-cell">
                         {money(merchant.avg, currency)}
                       </td>
                       <td className="tnum px-1.5 py-2 text-right text-[12.5px] font-medium text-white/85">

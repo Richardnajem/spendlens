@@ -176,7 +176,7 @@ export function PlanView({
         </label>
 
         <div className="-mx-1 mt-4 overflow-x-auto">
-          <table className="w-full min-w-[520px] border-collapse text-[12.5px]">
+          <table className="w-full border-collapse text-[12.5px] sm:min-w-[520px]">
             <thead>
               <tr className="text-[9.5px] uppercase tracking-[0.11em] text-white/35">
                 <th className="px-2 py-2 text-left font-medium">Category</th>
@@ -202,7 +202,7 @@ export function PlanView({
                     <td className="tnum px-2 py-1.5 text-right text-white/60">{money(row.spent, currency)}</td>
                     <td className="px-2 py-1.5 text-right">
                       <input
-                        className="field tnum ml-auto w-[92px] px-2 py-1 text-right text-[12px]"
+                        className="field tnum ml-auto w-[76px] px-2 py-1 text-right text-[12px] sm:w-[92px]"
                         type="number"
                         min="0"
                         step="50"

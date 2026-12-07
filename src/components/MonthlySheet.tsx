@@ -334,17 +334,20 @@ export function MonthlySheet({
           <Empty>Nothing to put in the sheet yet.</Empty>
         ) : (
           <div className="-mx-1 overflow-x-auto">
-            <table className="w-full min-w-[640px] border-collapse text-[12px]">
+            {/* A phone keeps the four figures that answer "how much"; the
+              * payment count, average, top category and month-on-month move are
+              * still here from tablet width up. */}
+            <table className="w-full border-collapse text-[12px] sm:min-w-[640px]">
               <thead>
                 <tr className="text-[9.5px] uppercase tracking-[0.11em] text-white/35">
                   <th className="px-2 py-2 text-left font-medium">Month</th>
                   <th className="px-2 py-2 text-right font-medium">Spent</th>
-                  <th className="px-2 py-2 text-right font-medium">Refunds</th>
+                  <th className="hidden px-2 py-2 text-right font-medium sm:table-cell">Refunds</th>
                   <th className="px-2 py-2 text-right font-medium">Net</th>
-                  <th className="px-2 py-2 text-right font-medium">Payments</th>
-                  <th className="px-2 py-2 text-right font-medium">Avg</th>
-                  <th className="px-2 py-2 text-left font-medium">Top category</th>
-                  <th className="px-2 py-2 text-right font-medium">vs prev</th>
+                  <th className="hidden px-2 py-2 text-right font-medium sm:table-cell">Payments</th>
+                  <th className="hidden px-2 py-2 text-right font-medium sm:table-cell">Avg</th>
+                  <th className="hidden px-2 py-2 text-left font-medium sm:table-cell">Top category</th>
+                  <th className="hidden px-2 py-2 text-right font-medium sm:table-cell">vs prev</th>
                 </tr>
               </thead>
               <tbody>
@@ -367,15 +370,15 @@ export function MonthlySheet({
                       <td className="tnum whitespace-nowrap px-2 py-2.5 text-right font-medium text-white/90">
                         {money(row.spent, currency)}
                       </td>
-                      <td className="tnum whitespace-nowrap px-2 py-2.5 text-right text-emerald-200/70">
+                      <td className="tnum hidden whitespace-nowrap px-2 py-2.5 text-right text-emerald-200/70 sm:table-cell">
                         {row.refund > 0 ? money(row.refund, currency) : '—'}
                       </td>
                       <td className="tnum whitespace-nowrap px-2 py-2.5 text-right text-white/65">{money(row.net, currency)}</td>
-                      <td className="tnum whitespace-nowrap px-2 py-2.5 text-right text-white/50">{row.count}</td>
-                      <td className="tnum whitespace-nowrap px-2 py-2.5 text-right text-white/50">
+                      <td className="tnum hidden whitespace-nowrap px-2 py-2.5 text-right text-white/50 sm:table-cell">{row.count}</td>
+                      <td className="tnum hidden whitespace-nowrap px-2 py-2.5 text-right text-white/50 sm:table-cell">
                         {money(row.count ? row.spent / row.count : 0, currency)}
                       </td>
-                      <td className="whitespace-nowrap px-2 py-2.5 text-left">
+                      <td className="hidden whitespace-nowrap px-2 py-2.5 text-left sm:table-cell">
                         {row.topId ? (
                           <span className="flex items-center gap-1.5">
                             <Dot color={row.topColor} />
@@ -387,7 +390,7 @@ export function MonthlySheet({
                         )}
                       </td>
                       <td
-                        className={`tnum whitespace-nowrap px-2 py-2.5 text-right ${
+                        className={`tnum hidden whitespace-nowrap px-2 py-2.5 text-right sm:table-cell ${
                           row.delta === null ? 'text-white/25' : row.delta > 0 ? 'text-rose-200/80' : 'text-emerald-200/80'
                         }`}
                       >
@@ -401,12 +404,12 @@ export function MonthlySheet({
                 <tr className="border-t border-white/12 text-[11.5px] text-white/60">
                   <td className="px-2 py-2.5 text-left font-medium text-white/70">All months</td>
                   <td className="tnum px-2 py-2.5 text-right font-semibold text-white/85">{money(totals.spent, currency)}</td>
-                  <td className="tnum px-2 py-2.5 text-right">{money(totals.refund, currency)}</td>
+                  <td className="tnum hidden px-2 py-2.5 text-right sm:table-cell">{money(totals.refund, currency)}</td>
                   <td className="tnum px-2 py-2.5 text-right">{money(totals.net, currency)}</td>
-                  <td className="tnum px-2 py-2.5 text-right">{totals.count}</td>
-                  <td className="tnum px-2 py-2.5 text-right">{money(totals.count ? totals.spent / totals.count : 0, currency)}</td>
-                  <td className="px-2 py-2.5 text-left text-white/35">{compact(average)} avg/mo</td>
-                  <td className="px-2 py-2.5" />
+                  <td className="tnum hidden px-2 py-2.5 text-right sm:table-cell">{totals.count}</td>
+                  <td className="tnum hidden px-2 py-2.5 text-right sm:table-cell">{money(totals.count ? totals.spent / totals.count : 0, currency)}</td>
+                  <td className="hidden px-2 py-2.5 text-left text-white/35 sm:table-cell">{compact(average)} avg/mo</td>
+                  <td className="hidden px-2 py-2.5 sm:table-cell" />
                 </tr>
               </tfoot>
             </table>

@@ -36,7 +36,7 @@ export function CategoryMenu({
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-0 backdrop-blur-sm sm:items-center sm:p-6">
       <button type="button" aria-label="Close" className="absolute inset-0 cursor-default" onClick={onClose} />
-      <div className="glass relative z-10 max-h-[85vh] w-full max-w-md overflow-auto rounded-b-none rounded-t-3xl p-5 sm:rounded-3xl">
+      <div className="glass safe-bottom relative z-10 max-h-[85vh] w-full max-w-md overflow-auto rounded-b-none rounded-t-3xl p-5 sm:rounded-3xl">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <p className="eyebrow">Categorise merchant</p>

@@ -26,7 +26,7 @@ export function LogsDrawer({ onClose }: { onClose: () => void }) {
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-sm">
       <button type="button" aria-label="Close" className="absolute inset-0 cursor-default" onClick={onClose} />
-      <aside className="relative z-10 flex h-full w-full max-w-sm flex-col border-l border-white/10 bg-[#080a12]/95">
+      <aside className="safe-top safe-bottom relative z-10 flex h-full w-full max-w-sm flex-col border-l border-white/10 bg-[#080a12]/95">
         <header className="flex items-center justify-between border-b border-white/8 px-5 py-4">
           <div>
             <p className="eyebrow">Activity log</p>

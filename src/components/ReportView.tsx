@@ -28,7 +28,7 @@ export function ReportView({
   const month = analysis.month === 'all' ? 'All time' : monthLabel(analysis.month);
 
   return createPortal(
-    <div className="report-overlay fixed inset-0 z-50 overflow-auto bg-black/70 p-4 backdrop-blur-sm print:static print:bg-white print:p-0">
+    <div className="report-overlay safe-top fixed inset-0 z-50 overflow-auto bg-black/70 p-4 backdrop-blur-sm print:static print:bg-white print:p-0">
       <div className="report-sheet mx-auto max-w-3xl rounded-3xl bg-[#0b0d16] p-7 text-white shadow-2xl print:max-w-none print:rounded-none print:bg-white print:p-0 print:text-black">
         <div className="mb-5 flex items-start justify-between gap-4 print:hidden">
           <div>

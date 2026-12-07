@@ -853,15 +853,18 @@ export function PricingView({
           </div>
         ) : (
           <div className="-mx-1 mt-3 overflow-x-auto">
-            <table className="w-full min-w-[700px] border-collapse text-[12px]">
+            {/* Phone shows the item, its usual price, how often it was bought
+              * and the add button; range, cheapest shop and category appear
+              * from tablet width up. Tapping a row still opens its history. */}
+            <table className="w-full border-collapse text-[12px] sm:min-w-[700px]">
               <thead>
                 <tr className="text-[9.5px] uppercase tracking-[0.11em] text-white/35">
                   <th className="px-2 py-2 text-left font-medium">Item</th>
                   <th className="px-2 py-2 text-right font-medium">Usual price</th>
-                  <th className="px-2 py-2 text-right font-medium">Range</th>
-                  <th className="px-2 py-2 text-right font-medium">Purchases</th>
-                  <th className="px-2 py-2 text-left font-medium">Cheapest</th>
-                  <th className="px-2 py-2 text-left font-medium">Category</th>
+                  <th className="hidden px-2 py-2 text-right font-medium sm:table-cell">Range</th>
+                  <th className="hidden px-2 py-2 text-right font-medium sm:table-cell">Purchases</th>
+                  <th className="hidden px-2 py-2 text-left font-medium sm:table-cell">Cheapest</th>
+                  <th className="hidden px-2 py-2 text-left font-medium sm:table-cell">Category</th>
                   <th className="px-2 py-2" />
                 </tr>
               </thead>
@@ -871,7 +874,7 @@ export function PricingView({
                   const active = item.key === selectedKey;
                   return (
                     <tr key={item.key} className={`border-t border-white/5 ${active ? 'bg-violet-400/[0.07]' : ''}`}>
-                      <td className="max-w-[220px] px-2 py-2">
+                      <td className="max-w-[150px] px-2 py-2 sm:max-w-[220px]">
                         <span className="flex items-center gap-1">
                           <button
                             type="button"
@@ -894,18 +897,18 @@ export function PricingView({
                           </button>
                         </span>
                       </td>
-                      <td className="tnum whitespace-nowrap px-2 py-2 text-right text-[12.5px] font-medium text-white/90">
-                        {money(item.price, currency)}
+                      <td className="tnum px-2 py-2 text-right text-[12.5px] font-medium text-white/90">
+                        <span className="block whitespace-nowrap">{money(item.price, currency)}</span>
                         {item.unitPrice !== null && item.size && (
-                          <span className="block text-[10px] font-normal text-white/30">
+                          <span className="block text-[10px] font-normal leading-tight text-white/30">
                             {money(item.unitPrice, currency)} {unitSuffix(item.size.unit)} · {item.size.label}
                           </span>
                         )}
                       </td>
-                      <td className="tnum whitespace-nowrap px-2 py-2 text-right text-[11px] text-white/35">
+                      <td className="tnum hidden whitespace-nowrap px-2 py-2 text-right text-[11px] text-white/35 sm:table-cell">
                         {item.min === item.max ? '—' : `${item.min.toFixed(2)}–${item.max.toFixed(2)}`}
                       </td>
-                      <td className="tnum px-2 py-2 text-right text-[11.5px] text-white/45">
+                      <td className="tnum hidden px-2 py-2 text-right text-[11.5px] text-white/45 sm:table-cell">
                         {item.count}
                         {item.changePct !== null && item.changePct !== 0 && (
                           <span className={item.dearer ? 'ml-1 text-rose-200/80' : 'ml-1 text-emerald-200/60'}>
@@ -913,12 +916,12 @@ export function PricingView({
                           </span>
                         )}
                       </td>
-                      <td className="max-w-[150px] px-2 py-2">
+                      <td className="hidden max-w-[150px] px-2 py-2 sm:table-cell">
                         <span className="block truncate text-[11px] text-white/45">
                           {item.cheapest ? `${item.cheapest.store || 'unknown'} · ${money(item.cheapest.price, currency)}` : '—'}
                         </span>
                       </td>
-                      <td className="max-w-[170px] px-2 py-2">
+                      <td className="hidden max-w-[170px] px-2 py-2 sm:table-cell">
                         <span className="chip max-w-full" title={item.category}>
                           <Dot color={groceryColor(item.category)} />
                           <span className="truncate">{item.category}</span>
