@@ -127,8 +127,11 @@ Sheet rows outside coverage are counted normally. Nothing is counted twice.
 ## Run / verify
 
 `release.bat` does a full release in one go: bump → `npm run build` →
-`npm run electron:build` → `cap sync` + debug APK → commit + push to `main`.
-`--check` runs a preflight only; `--help` lists the flags.
+`npm run electron:build` → `cap sync` + debug APK → commit + push to `main` →
+GitHub release `v<version>` with the Setup EXE, the Portable EXE and the debug APK
+attached (`gh release upload --clobber`). `--no-publish` builds the installers and
+stops before the GitHub release; `--build-only` stops even earlier; `--check` runs a
+preflight only; `--help` lists the flags.
 
 ```bash
 dev.bat                  # Windows launcher: checks node, frees 5183, opens the browser
@@ -165,9 +168,15 @@ blocked by CORS.
 screenshots and any `dist/`/`release/`/APK build contain **real spending**. All
 are git-ignored or build output.
 
-The **source** lives on a private repo, `github.com/Richardnajem/spendlens`.
-Only source goes there — never a build, and never the statement PDFs, the
-generated `statements.json`, the sheet snapshot or a screenshot. Settings ▸
-Updates compares the build with that repo's newest release; a private repo needs
-a read-only token for the check to see anything, and the card says so instead of
-pretending the build is current.
+The **source** lives on a public repo, `github.com/Richardnajem/spendlens`. The
+statement PDFs, the generated `statements.json`, the sheet snapshot and the
+screenshots are never committed. Settings ▸ Updates compares the build with that
+repo's newest release.
+
+**The releases carry the installers (decided 2026-12-07).** `release.bat` attaches
+`SpendLens-Setup-<version>.exe`, `SpendLens-Portable-<version>.exe` and
+`SpendLens-<version>-debug.apk` to the GitHub release. Because `statements.json`
+is compiled into the bundle, **those downloads contain the real statement rows** —
+this is a deliberate choice by the owner, not an accident. If that ever changes,
+run the release with `--no-publish` (installers stay local) or ship a build with
+`src/data/statements.json` emptied, and say which one a download is.

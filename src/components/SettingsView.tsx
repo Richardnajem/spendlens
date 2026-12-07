@@ -708,7 +708,7 @@ export function SettingsView({
           </div>
           <div className="min-w-0">
             <label className="field-label" htmlFor="update-token">
-              GitHub token (optional — the repository is private)
+              GitHub token (optional — only needed if the releases repository is private)
             </label>
             <div className="flex flex-wrap gap-2">
               <input

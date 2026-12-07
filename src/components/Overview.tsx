@@ -304,6 +304,7 @@ export function Overview({
                 segments={topCategories.map((c) => ({ value: c.total, color: c.color, label: c.label }))}
                 centerTop="total"
                 centerBottom={moneyInt(analysis.total, currency)}
+                currency={currency}
                 size={150}
               />
               <ul className="w-full min-w-0 space-y-2">

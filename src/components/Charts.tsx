@@ -77,12 +77,14 @@ export function Donut({
   thickness = 16,
   centerTop,
   centerBottom,
+  currency = 'AED',
 }: {
   segments: DonutSegment[];
   size?: number;
   thickness?: number;
   centerTop: string;
   centerBottom: string;
+  currency?: string;
 }) {
   const total = segments.reduce((sum, segment) => sum + segment.value, 0);
   const radius = (size - thickness) / 2;
@@ -117,7 +119,7 @@ export function Donut({
                 strokeDashoffset={-offset}
                 strokeLinecap="round"
               >
-                <title>{`${segment.label} · ${money(segment.value)}`}</title>
+                <title>{`${segment.label} · ${money(segment.value, currency)}`}</title>
               </circle>
             );
             offset += length;

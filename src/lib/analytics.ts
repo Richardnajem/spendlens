@@ -358,7 +358,9 @@ export function analyse(
   if (recurring.length > 0) {
     const recurringTotal = recurring.reduce((sum, m) => sum + m.total, 0);
     const windowDays = firstDay && lastDay ? (new Date(lastDay).getTime() - new Date(firstDay).getTime()) / 86_400_000 + 1 : 1;
-    const perMonth = recurringTotal / Math.max(windowDays, 1) * 30.44;
+    // Same rule as a merchant's monthly estimate: a window shorter than a month
+    // is reported as what was seen, never multiplied up to a full month.
+    const perMonth = (recurringTotal / Math.max(windowDays, 30.44)) * 30.44;
     insights.push(
       `${recurring.length} repeat habit${recurring.length === 1 ? '' : 's'} account for ${moneyInt(recurringTotal, currency)} — about ${moneyInt(perMonth, currency)} a month on average.`,
     );
