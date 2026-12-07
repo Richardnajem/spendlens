@@ -19,6 +19,10 @@ export interface UpdateResult {
   /** Newest published release, when one was found. */
   latest: string | null;
   url: string | null;
+  /** Direct download of the release's APK, when the release carries one. */
+  apkUrl: string | null;
+  apkName: string | null;
+  apkBytes: number | null;
   message: string;
   checkedAt: number;
 }
@@ -57,22 +61,30 @@ export async function checkForUpdates(current: string, token = ''): Promise<Upda
         ? 'No release has been published for this repository yet.'
         : 'No release is reachable without a token — the repository is private or has no releases yet.';
       warn('Update check found no release', message);
-      return { status: 'no-release', current, latest: null, url: null, message, checkedAt };
+      return { status: 'no-release', current, latest: null, url: null, apkUrl: null, apkName: null, apkBytes: null, message, checkedAt };
     }
 
     if (response.status === 401 || response.status === 403) {
       const message = 'GitHub refused the check. The repository is private — add a read-only token below.';
       warn('Update check was refused', `HTTP ${response.status}`);
-      return { status: 'no-release', current, latest: null, url: null, message, checkedAt };
+      return { status: 'no-release', current, latest: null, url: null, apkUrl: null, apkName: null, apkBytes: null, message, checkedAt };
     }
 
     if (!response.ok) {
       throw new Error(`GitHub answered ${response.status} ${response.statusText}`.trim());
     }
 
-    const data = (await response.json()) as { tag_name?: string; html_url?: string; name?: string };
+    const data = (await response.json()) as {
+      tag_name?: string;
+      html_url?: string;
+      name?: string;
+      assets?: Array<{ name?: string; browser_download_url?: string; size?: number }>;
+    };
     const latest = (data.tag_name ?? '').replace(/^v/i, '') || null;
     if (!latest) throw new Error('The newest release has no version tag.');
+
+    // The release carries the debug APK; that is what the phone installs.
+    const apk = (data.assets ?? []).find((asset) => (asset.name ?? '').toLowerCase().endsWith('.apk'));
 
     const newer = compareVersions(latest, current) > 0;
     const message = newer
@@ -84,6 +96,9 @@ export async function checkForUpdates(current: string, token = ''): Promise<Upda
       current,
       latest,
       url: data.html_url ?? null,
+      apkUrl: apk?.browser_download_url ?? null,
+      apkName: apk?.name ?? null,
+      apkBytes: typeof apk?.size === 'number' ? apk.size : null,
       message,
       checkedAt,
     };
@@ -95,6 +110,9 @@ export async function checkForUpdates(current: string, token = ''): Promise<Upda
       current,
       latest: null,
       url: null,
+      apkUrl: null,
+      apkName: null,
+      apkBytes: null,
       message: `Could not reach GitHub: ${message}`,
       checkedAt,
     };

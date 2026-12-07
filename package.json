@@ -1,7 +1,7 @@
 {
   "name": "spendlens",
   "private": true,
-  "version": "0.2.3",
+  "version": "0.2.5",
   "type": "module",
   "description": "SpendLens — live spending analysis for a Google Sheet ledger: categorises every merchant, explains the pattern, and runs on web, Android APK and Electron.",
   "main": "electron/main.cjs",
@@ -18,6 +18,7 @@
     "cap:sync": "npm run build && npx cap sync",
     "cap:android": "npm run build && npx cap sync android && node scripts/build-android.cjs",
     "ocr:assets": "node scripts/copy-ocr.mjs",
+    "icon": "node scripts/make-icon.mjs",
     "prebuild": "node scripts/copy-ocr.mjs",
     "test": "vitest run"
   },

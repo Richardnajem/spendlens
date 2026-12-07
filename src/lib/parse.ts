@@ -176,6 +176,127 @@ export function parseLedger(csv: string): ParsedLedger {
 }
 
 /**
+ * A date as the alerts tab holds it: "07/12/2026, 1:27 pm" (the SMS text),
+ * "12/7/2026 13:27:00" (the script's fallback) or an ISO day. The time is kept
+ * when there is one.
+ */
+const SPENDS_DATE_RE = /^(\d{1,4})[/.-](\d{1,2})[/.-](\d{1,4})(?:,?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([ap]m)?)?$/i;
+
+function parseAlertDay(dateCell: string): { day: string; time: string | null } | null {
+  const match = SPENDS_DATE_RE.exec(dateCell.trim());
+  if (!match) return null;
+  let year: number;
+  let month: number;
+  let dayOfMonth: number;
+  if (match[1].length === 4) {
+    year = Number(match[1]);
+    month = Number(match[2]);
+    dayOfMonth = Number(match[3]);
+  } else {
+    const first = Number(match[1]);
+    const second = Number(match[2]);
+    year = Number(match[3]) + (match[3].length === 2 ? 2000 : 0);
+    // 13/11 can only be day-first and 11/13 only month-first; with both parts
+    // 12 or under the sheet is the UAE one and its alerts read day-first
+    // ("Received At: 07/12/2026, 1:27 pm" is 7 December). An ambiguous cell is
+    // still read, never dropped.
+    const dayFirst = first > 12 || (second <= 12 && !/^\d{1,4}-/.test(dateCell));
+    dayOfMonth = dayFirst ? first : second;
+    month = dayFirst ? second : first;
+  }
+  if (!month || month > 12 || !dayOfMonth || dayOfMonth > 31 || !year) return null;
+
+  let hour = match[4] ? Number(match[4]) : 0;
+  const minute = match[5] ? Number(match[5]) : 0;
+  const meridiem = (match[7] ?? '').toLowerCase();
+  if (meridiem === 'pm' && hour < 12) hour += 12;
+  if (meridiem === 'am' && hour === 12) hour = 0;
+
+  return {
+    day: `${year}-${pad(month)}-${pad(dayOfMonth)}`,
+    time: match[4] ? `${pad(hour)}:${pad(minute)}` : null,
+  };
+}
+
+/**
+ * Reads the alerts tab: Date | Source / Message | Amount | Status / Notes.
+ *
+ * The tab is written by a Gmail Apps Script that already labels every alert, so
+ * the status decides what the row is: a rejected/declined alert is kept and
+ * marked declined (never counted as spending), an OTP or a non-payment notice is
+ * counted and skipped, and a row with a real amount is a purchase. A row that
+ * carries no amount at all is skipped and counted — never invented into a spend.
+ */
+export function parseSpendsTab(csv: string): ParsedLedger {
+  const rows = parseCsv(csv).filter((cells) => cells.some((cell) => cell.trim() !== ''));
+
+  const transactions: Txn[] = [];
+  let skipped = 0;
+  let declined = 0;
+  let unlabelled = 0;
+
+  rows.forEach((cells, index) => {
+    const dateCell = (cells[0] ?? '').trim();
+    const parsedDate = parseAlertDay(dateCell);
+    if (!parsedDate) {
+      if (index > 0) skipped += 1;
+      return;
+    }
+
+    const status = (cells[3] ?? '').trim();
+    const amount = parseAmount(cells[2] ?? '') ?? 0;
+    const isDeclined = /reject|declin|fail|insufficient|exceed/i.test(status);
+    const isNotAPayment = /otp|verification|one time password|non-payment/i.test(status);
+
+    // An OTP or a notice moved no money: counted, not a row.
+    if (isNotAPayment) {
+      skipped += 1;
+      return;
+    }
+    // A declined attempt is kept (shown in Review, never in the totals) even
+    // when the alert printed no amount; anything else with no amount is not a
+    // transaction at all.
+    if (!amount && !isDeclined) {
+      skipped += 1;
+      return;
+    }
+
+    const raw = (cells[1] ?? '').trim();
+    if (!raw) unlabelled += 1;
+    if (isDeclined) declined += 1;
+
+    transactions.push({
+      id: `spends-${index}`,
+      ts: new Date(parsedDate.day).getTime(),
+      day: parsedDate.day,
+      time: parsedDate.time,
+      raw,
+      merchant: merchantName(raw),
+      key: merchantKey(raw),
+      amount,
+      declined: isDeclined,
+      kind: 'purchase',
+      origin: 'sheet',
+    });
+  });
+
+  transactions.sort((a, b) =>
+    a.day === b.day ? (a.time ?? '').localeCompare(b.time ?? '') : a.day.localeCompare(b.day),
+  );
+
+  return {
+    transactions,
+    stats: {
+      rows: Math.max(0, rows.length - 1),
+      parsed: transactions.length,
+      skipped,
+      declined,
+      unlabelled,
+    },
+  };
+}
+
+/**
  * The category a merchant resolves to: your override, then your own keyword
  * rules, then the built-in list.
  */

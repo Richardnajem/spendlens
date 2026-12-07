@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Adaptive-icon foreground: transparent, and the mark kept inside the
+       central 61% safe zone so no launcher mask can clip the handle. -->
+  <g transform="translate(512 512) scale(0.60) translate(-512 -500)">
+    <g transform="translate(512 500) scale(1.06) translate(-470 -450)">
+      <circle cx="470" cy="450" r="196" fill="#0b0c18"/>
+      <circle cx="470" cy="450" r="196" fill="none" stroke="#ffffff" stroke-width="58"/>
+      <path d="M612 592 790 770" stroke="#ffffff" stroke-width="74" stroke-linecap="round"/>
+      <g fill="#67e8f9" stroke="none">
+        <rect x="392" y="409" width="37" height="96" rx="18"/>
+        <rect x="452" y="355" width="37" height="150" rx="18"/>
+        <rect x="512" y="431" width="37" height="74" rx="18"/>
+      </g>
+    </g>
+  </g>
+</svg>

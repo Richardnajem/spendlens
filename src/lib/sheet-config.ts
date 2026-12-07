@@ -12,3 +12,10 @@ export const DEFAULT_SHEET = {
 
 /** The tab that logs what each grocery item cost (a price list, not the ledger). */
 export const PRICING_TAB = String((sheet as { pricingTab?: string }).pricingTab || 'Grocery_Items');
+
+/**
+ * The tab a Gmail Apps Script writes bank SMS/email alerts into
+ * (Date | Source / Message | Amount | Status / Notes). It is a second ledger:
+ * its rows are read live alongside the main tab.
+ */
+export const SPENDS_TAB = String((sheet as { spendsTab?: string }).spendsTab || 'New_Spends');

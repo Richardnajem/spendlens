@@ -115,7 +115,7 @@ echo.
 echo [5/5] GitHub release v%VER% (installers attached)
 gh release view "v%VER%" >nul 2>nul
 if not errorlevel 1 goto :release_upload
-gh release create "v%VER%" --title "SpendLens %VER%" --notes "SpendLens %VER%.\n\nWindows: SpendLens-Setup-%VER%.exe (installer) or SpendLens-Portable-%VER%.exe.\nAndroid: SpendLens-%VER%-debug.apk (debug build, install manually)."
+gh release create "v%VER%" --title "SpendLens %VER%" --notes "SpendLens %VER%.\n\nWindows: SpendLens-Setup-%VER%.exe (installer) or SpendLens-Portable-%VER%.exe.\nAndroid: SpendLens-%VER%-debug.apk. Install it once; after that Settings > Updates downloads and installs the next release from inside the app (Android still asks you to confirm)."
 if errorlevel 1 goto :fail
 :release_upload
 gh release upload "v%VER%" "release\SpendLens-Setup-%VER%.exe" "release\SpendLens-Portable-%VER%.exe" "SpendLens-%VER%-debug.apk" --clobber

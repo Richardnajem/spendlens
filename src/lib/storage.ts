@@ -266,6 +266,8 @@ export interface Cache {
   fetchedAt: number;
   sheetId: string;
   gid: string;
+  /** The alerts tab (New_Spends), read in the same sync. Empty when it failed. */
+  spendsCsv?: string;
 }
 
 export function loadCache(): Cache | null {

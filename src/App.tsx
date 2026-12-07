@@ -3,6 +3,7 @@ import {
   CalendarRange,
   Camera,
   ClipboardList,
+  Ellipsis,
   FileText,
   LayoutDashboard,
   PieChart,
@@ -61,6 +62,7 @@ import { CaptureSheet } from './components/CaptureSheet';
 import { SettingsView } from './components/SettingsView';
 import { CategoryMenu, type MerchantTarget } from './components/CategoryMenu';
 import { LogsDrawer } from './components/LogsDrawer';
+import { MobileMore } from './components/MobileMore';
 import { Pill } from './components/ui';
 
 const NAV = [
@@ -75,6 +77,20 @@ const NAV = [
 ] as const;
 
 type View = (typeof NAV)[number]['id'];
+
+/** The four screens that earn a slot on the phone's bar; the rest live in More. */
+const MOBILE_NAV: View[] = ['overview', 'months', 'activity', 'pricing'];
+
+const MORE_HINTS: Record<View, string> = {
+  overview: 'Totals, budget pacing, where it went',
+  months: 'Month by month, CSV, month detail',
+  breakdown: 'Categories, merchants, subscriptions',
+  activity: 'Every payment, searchable',
+  review: 'Reconcile the sheet, declined, captures',
+  pricing: 'Usual prices, basket, receipts',
+  plan: 'Income, budgets, what-if',
+  settings: 'Sheet, sync, categories, lock, updates',
+};
 
 const TITLES: Record<View, string> = {
   overview: 'Where the money goes',
@@ -128,6 +144,7 @@ export default function App() {
   const [itemCategories, setItemCategories] = useState<Record<string, string>>(() => loadItemCategories());
   const [watchlist, setWatchlist] = useState<WatchEntry[]>(() => loadWatch());
   const [searchOpen, setSearchOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [pricingFocus, setPricingFocus] = useState<string | null>(null);
   const [lock, setLock] = useState<LockConfig | null>(() => loadLock());
   const [unlocked, setUnlocked] = useState(() => {
@@ -499,7 +516,7 @@ export default function App() {
         </aside>
 
         <div className="min-w-0 flex-1">
-          <header className="sticky top-0 z-20 border-b border-white/6 bg-[#06070e]/72 backdrop-blur-2xl">
+          <header className="app-header sticky top-0 z-20 border-b border-white/6 bg-[#06070e]/80 backdrop-blur-2xl">
             <div className="page-shell px-4 py-3.5 lg:px-8 lg:py-4">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex min-w-0 items-center gap-2.5">
@@ -507,12 +524,18 @@ export default function App() {
                     <Mark />
                   </span>
                   <div className="min-w-0">
-                    <h1 className="truncate text-[15px] font-semibold tracking-tight text-white lg:text-[17px]">
+                    <h1 className="truncate text-[16px] font-semibold tracking-tight text-white lg:text-[17px]">
                       {TITLES[view]}
                     </h1>
-                    <p className="truncate text-[11px] text-white/35">
-                      {monthText} · {analysis.count} payments
-                      {phase === 'error' ? ' · showing the last good read' : ''}
+                    {/* The sync state used to be a pill hidden below 640px, so a
+                        phone never showed whether it was live. */}
+                    <p className="flex min-w-0 items-center gap-1.5 text-[11.5px] text-white/40">
+                      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${status.dot}`} />
+                      <span className="truncate">
+                        <span className="sm:hidden">{status.text} · </span>
+                        {monthText} · {analysis.count} payments
+                        {phase === 'error' ? ' · showing the last good read' : ''}
+                      </span>
                     </p>
                   </div>
                 </div>
@@ -534,24 +557,28 @@ export default function App() {
                   >
                     <Search size={15} />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setCaptureOpen(true)}
-                    className="btn px-2.5 py-2"
-                    aria-label="Capture a bank alert"
-                    title="Capture a bank alert"
-                  >
-                    <Camera size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setReportOpen(true)}
-                    className="btn hidden px-2.5 py-2 sm:inline-flex"
-                    aria-label="Monthly report"
-                    title="Monthly report (print or save as PDF)"
-                  >
-                    <FileText size={15} />
-                  </button>
+                  {/* Wrapper, not `hidden` on the buttons themselves: .btn sets
+                      display:inline-flex after the utilities and would win. */}
+                  <div className="hidden items-center gap-1.5 sm:flex">
+                    <button
+                      type="button"
+                      onClick={() => setCaptureOpen(true)}
+                      className="btn px-2.5 py-2"
+                      aria-label="Capture a bank alert"
+                      title="Capture a bank alert"
+                    >
+                      <Camera size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setReportOpen(true)}
+                      className="btn px-2.5 py-2"
+                      aria-label="Monthly report"
+                      title="Monthly report (print or save as PDF)"
+                    >
+                      <FileText size={15} />
+                    </button>
+                  </div>
                   <button
                     type="button"
                     onClick={() => void spend.refresh()}
@@ -562,20 +589,22 @@ export default function App() {
                   >
                     <RefreshCw size={15} className={syncing ? 'spin' : ''} />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setLogsOpen(true)}
-                    className="btn relative px-2.5 py-2"
-                    aria-label="Open logs"
-                    title="Open logs"
-                  >
-                    <ScrollText size={15} />
-                    {errors > 0 && (
-                      <span className="absolute -right-1 -top-1 grid h-4 min-w-4 place-items-center rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white">
-                        {errors}
-                      </span>
-                    )}
-                  </button>
+                  <div className="hidden items-center gap-1.5 sm:flex">
+                    <button
+                      type="button"
+                      onClick={() => setLogsOpen(true)}
+                      className="btn relative px-2.5 py-2"
+                      aria-label="Open logs"
+                      title="Open logs"
+                    >
+                      <ScrollText size={15} />
+                      {errors > 0 && (
+                        <span className="absolute -right-1 -top-1 grid h-4 min-w-4 place-items-center rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white">
+                          {errors}
+                        </span>
+                      )}
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -737,7 +766,8 @@ export default function App() {
       </div>
 
       <nav className="bottom-bar" aria-label="Sections">
-        {NAV.map((item, index) => {
+        {MOBILE_NAV.map((id) => {
+          const item = NAV.find((entry) => entry.id === id)!;
           const Icon = item.icon;
           return (
             <button
@@ -746,14 +776,56 @@ export default function App() {
               onClick={() => setView(item.id)}
               className={`bottom-item ${view === item.id ? 'bottom-item-active' : ''}`}
               aria-current={view === item.id ? 'page' : undefined}
-              title={`${item.label} (${index + 1})`}
             >
-              <Icon size={18} strokeWidth={1.8} />
+              <Icon size={20} strokeWidth={1.8} />
               {item.label}
             </button>
           );
         })}
+        <button
+          type="button"
+          onClick={() => setMoreOpen(true)}
+          className={`bottom-item ${MOBILE_NAV.includes(view) ? '' : 'bottom-item-active'}`}
+          aria-expanded={moreOpen}
+        >
+          <Ellipsis size={20} strokeWidth={1.8} />
+          More
+        </button>
       </nav>
+
+      <MobileMore
+        open={moreOpen}
+        onPick={(id) => setView(id as View)}
+        onClose={() => setMoreOpen(false)}
+        destinations={NAV.filter((item) => !MOBILE_NAV.includes(item.id)).map((item) => ({
+          id: item.id,
+          label: item.label,
+          hint: MORE_HINTS[item.id],
+          icon: item.icon,
+          active: view === item.id,
+        }))}
+        actions={[
+          {
+            label: 'Capture a bank alert',
+            hint: 'Paste the SMS and add it to this device',
+            icon: Camera,
+            onSelect: () => setCaptureOpen(true),
+          },
+          {
+            label: 'Monthly report',
+            hint: 'Print or save the month as PDF',
+            icon: FileText,
+            onSelect: () => setReportOpen(true),
+          },
+          {
+            label: 'Logs',
+            hint: 'Every sync attempt and failure',
+            icon: ScrollText,
+            onSelect: () => setLogsOpen(true),
+            badge: errors || undefined,
+          },
+        ]}
+      />
 
       {catTarget && (
         <CategoryMenu

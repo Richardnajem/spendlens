@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { CheckCircle2, Download, RefreshCw, ScrollText, Trash2, Upload } from 'lucide-react';
 import type { SpendState } from '../lib/useSpend';
 import { parseSheetInput } from '../lib/sheet';
@@ -10,6 +10,7 @@ import { CATEGORIES } from '../lib/catalog';
 import type { CategoryId } from '../lib/types';
 import { money, relativeTime } from '../lib/format';
 import { checkForUpdates, UPDATE_REPO, type UpdateResult } from '../lib/updates';
+import { ApkUpdater, canInstallApk, installPermission } from '../lib/apk';
 import { Card, Empty } from './ui';
 
 const SYNC_OPTIONS = [
@@ -59,6 +60,18 @@ export function SettingsView({
   const [pinNote, setPinNote] = useState<string | null>(null);
   const [update, setUpdate] = useState<UpdateResult | null>(null);
   const [checking, setChecking] = useState(false);
+  const [androidInstaller, setAndroidInstaller] = useState(false);
+  const [installAllowed, setInstallAllowed] = useState(false);
+  const [installing, setInstalling] = useState(false);
+  const [installPct, setInstallPct] = useState<number | null>(null);
+
+  // Whether this shell can install an APK at all, and whether Android has
+  // granted "install unknown apps" to it.
+  useEffect(() => {
+    const supported = canInstallApk();
+    setAndroidInstaller(supported);
+    if (supported) void installPermission().then(setInstallAllowed);
+  }, []);
 
   const recent = logsVersion >= 0 ? getLogs().slice(0, 4) : [];
   const overrideCount = Object.keys(overrides).length;
@@ -161,6 +174,51 @@ export function SettingsView({
     const result = await checkForUpdates(__APP_VERSION__, updateTokenInput);
     setUpdate(result);
     setChecking(false);
+  }
+
+  /**
+   * The phone's update: download the release APK and hand it to Android's
+   * installer. The first time, Android needs the "install unknown apps" grant —
+   * we send the user straight to that screen rather than failing silently.
+   */
+  async function installUpdate() {
+    if (!update?.apkUrl) return;
+
+    const allowed = await installPermission();
+    setInstallAllowed(allowed);
+    if (!allowed) {
+      setNote('Allow “Install unknown apps” for SpendLens, then press Update again.');
+      try {
+        await ApkUpdater.openInstallSettings();
+      } catch (cause) {
+        setNote(`Could not open the Android setting: ${cause instanceof Error ? cause.message : String(cause)}`);
+      }
+      return;
+    }
+
+    setInstalling(true);
+    setInstallPct(0);
+    setNote('Downloading the update…');
+    let listener: { remove: () => Promise<void> } | null = null;
+    try {
+      listener = await ApkUpdater.addListener('progress', ({ received, total }) => {
+        setInstallPct(total > 0 ? Math.min(1, received / total) : null);
+      });
+      const result = await ApkUpdater.install({
+        url: update.apkUrl,
+        fileName: update.apkName ?? `SpendLens-${update.latest}-debug.apk`,
+      });
+      logInfo('Update downloaded', `${result.fileName} · ${(result.bytes / 1_000_000).toFixed(1)} MB`);
+      setNote('Downloaded — confirm the install in the Android dialog that just opened.');
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      logError('Update download failed', message);
+      setNote(`Update failed: ${message}`);
+    } finally {
+      if (listener) await listener.remove().catch(() => undefined);
+      setInstalling(false);
+      setInstallPct(null);
+    }
   }
 
   return (
@@ -692,7 +750,7 @@ export function SettingsView({
 
       <Card
         title="Updates"
-        hint={`Compares this build with the newest release on github.com/${UPDATE_REPO}. It reports, it never installs by itself.`}
+        hint={`Compares this build with the newest release on github.com/${UPDATE_REPO}. On Android it downloads the release APK and opens the installer, so an update needs no re-install by hand; the web and desktop builds report and link to the release.`}
         action={
           <button type="button" className="pill" onClick={() => void runUpdateCheck()} disabled={checking}>
             <RefreshCw size={12} className={checking ? 'spin' : ''} />
@@ -750,6 +808,23 @@ export function SettingsView({
           >
             {update.status === 'current' && <CheckCircle2 size={14} className="shrink-0" />}
             <span className="min-w-0 flex-1">{update.message}</span>
+            {update.status === 'available' && androidInstaller && update.apkUrl && (
+              <button
+                type="button"
+                className="btn btn-primary shrink-0 px-3 py-1.5 text-[12px]"
+                onClick={() => void installUpdate()}
+                disabled={installing}
+              >
+                <Download size={13} className={installing ? 'spin' : ''} />
+                {installing
+                  ? installPct === null
+                    ? 'Downloading…'
+                    : `${Math.round(installPct * 100)}%`
+                  : installAllowed
+                    ? `Update to ${update.latest}`
+                    : 'Allow installs'}
+              </button>
+            )}
             {update.url && (
               <a href={update.url} target="_blank" rel="noreferrer" className="btn shrink-0 px-2.5 py-1 text-[11.5px]">
                 <Download size={12} />
@@ -758,6 +833,19 @@ export function SettingsView({
             )}
             <span className="text-[10.5px] text-white/30">{relativeTime(update.checkedAt)}</span>
           </div>
+        )}
+
+        {installing && installPct !== null && (
+          <div className="meter mt-2" aria-label="Download progress">
+            <span style={{ width: `${Math.round(installPct * 100)}%`, background: 'linear-gradient(90deg,#8b5cf6,#22d3ee)' }} />
+          </div>
+        )}
+
+        {update?.status === 'available' && androidInstaller && !installAllowed && (
+          <p className="mt-2 text-[11px] leading-relaxed text-white/40">
+            Android asks for “Install unknown apps” the first time. SpendLens opens that screen for you; turn it on
+            for SpendLens only, then press the update button again.
+          </p>
         )}
       </Card>
 

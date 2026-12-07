@@ -1,3 +1,4 @@
+import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { DEFAULT_SHEET } from './sheet-config';
 
 export { DEFAULT_SHEET };
@@ -58,10 +59,56 @@ const TIMEOUT_MS = 25_000;
 
 export class SheetError extends Error {}
 
+/** True inside the Capacitor APK (Android/iOS), false in a browser or Electron. */
+function isNative(): boolean {
+  try {
+    return Capacitor.isNativePlatform();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The APK reads the sheet through Capacitor's native HTTP, which is not subject
+ * to the WebView's CORS rules. Google's gviz endpoint sends **no**
+ * `Access-Control-Allow-Origin`, so a plain `fetch` from the WebView fails even
+ * though the sheet is link-shared — that is why this path is explicit rather
+ * than relying on the patched `window.fetch`.
+ */
+async function nativeRequest(url: string): Promise<string> {
+  const response = await CapacitorHttp.get({
+    url,
+    // Ask Google rather than an intermediate cache for the current rows.
+    headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache', Accept: 'text/csv,*/*' },
+    responseType: 'text',
+    connectTimeout: 10_000,
+    readTimeout: TIMEOUT_MS,
+  });
+
+  if (response.status === 404) throw new SheetError('That sheet or endpoint was not found (404).');
+  if (response.status < 200 || response.status >= 300) {
+    throw new SheetError(`The sheet answered ${response.status}.`);
+  }
+  const { data } = response;
+  if (typeof data === 'string') return data;
+  return data == null ? '' : JSON.stringify(data);
+}
+
 async function request(url: string): Promise<string> {
   // Desktop: the main process fetches, so CORS and the file:// origin are moot.
   if (typeof window !== 'undefined' && window.spendlens?.fetchSheet) {
     return window.spendlens.fetchSheet(url);
+  }
+  // Phone: native HTTP, no CORS, real timeouts.
+  if (isNative()) {
+    try {
+      return await nativeRequest(url);
+    } catch (error) {
+      if (error instanceof SheetError) throw error;
+      throw new SheetError(
+        `Could not reach Google Sheets from the phone (${error instanceof Error ? error.message : String(error)}). Check the connection and that the sheet is shared as “Anyone with the link”.`,
+      );
+    }
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);

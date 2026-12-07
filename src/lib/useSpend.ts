@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { CapturedTxn, ParseStats, Settings } from './types';
-import { parseLedger } from './parse';
+import type { CapturedTxn, ParsedLedger, ParseStats, Settings, Txn } from './types';
+import { parseLedger, parseSpendsTab } from './parse';
 import { combine, mergeLedger, type MergedLedger } from './merge';
 import { captureFromDraft, type CaptureDraft } from './capture';
-import { fetchSheetCsv, SheetError } from './sheet';
+import { fetchSheetCsv, fetchTabCsv, SheetError } from './sheet';
+import { SPENDS_TAB } from './sheet-config';
 import {
   loadAliases,
   loadCache,
@@ -32,6 +33,28 @@ interface SnapshotFile {
   sheetId: string;
   gid: string;
   csv: string;
+  /** The alerts tab, when the snapshot was taken with it (older ones have none). */
+  spendsCsv?: string;
+}
+
+const EMPTY_ALERTS: ParsedLedger = {
+  transactions: [],
+  stats: { rows: 0, parsed: 0, skipped: 0, declined: 0, unlabelled: 0 },
+};
+
+/** Two tabs can hold the same alert; only the account, day, amount and merchant decide that. */
+function txnSignature(txn: Txn): string {
+  return `${txn.day}|${txn.amount.toFixed(2)}|${txn.key}`;
+}
+
+function addStats(a: ParseStats, b: ParseStats): ParseStats {
+  return {
+    rows: a.rows + b.rows,
+    parsed: a.parsed + b.parsed,
+    skipped: a.skipped + b.skipped,
+    declined: a.declined + b.declined,
+    unlabelled: a.unlabelled + b.unlabelled,
+  };
 }
 
 const snapshotFile = snapshot as SnapshotFile;
@@ -76,6 +99,9 @@ export function useSpend(): SpendState {
   const [rules, setRules] = useState<CustomRule[]>(() => loadRules());
 
   const [csv, setCsv] = useState<string>(() => loadCache()?.csv ?? snapshotFile.csv);
+  const [spendsCsv, setSpendsCsv] = useState<string>(
+    () => loadCache()?.spendsCsv ?? snapshotFile.spendsCsv ?? '',
+  );
   const [source, setSource] = useState<DataSource>(() => (loadCache()?.csv ? 'cache' : 'snapshot'));
   const [fetchedAt, setFetchedAt] = useState<number>(() => loadCache()?.fetchedAt ?? new Date(snapshotFile.fetchedAt).getTime());
   const [phase, setPhase] = useState<SyncPhase>('syncing');
@@ -84,41 +110,86 @@ export function useSpend(): SpendState {
   const [lastAttemptAt, setLastAttemptAt] = useState<number | null>(null);
 
   const syncingRef = useRef(false);
+  /** When the last read started, so a resume does not re-read a fresh result. */
+  const lastAttemptRef = useRef(0);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
+  const spendsCsvRef = useRef(spendsCsv);
+  spendsCsvRef.current = spendsCsv;
+
   const sheet = useMemo(() => parseLedger(csv), [csv]);
+  /** The Gmail-alert tab (New_Spends), read in the same sync as the ledger. */
+  const alerts = useMemo(() => (spendsCsv ? parseSpendsTab(spendsCsv) : EMPTY_ALERTS), [spendsCsv]);
+  const alertsCountRef = useRef(0);
+  alertsCountRef.current = alerts.transactions.length;
 
   const ledger = useMemo<SpendLedger>(() => {
     const base = mergeLedger(aliases);
-    const merged = combine(base, sheet.transactions, captures, aliases);
-    return { ...merged, stats: sheet.stats };
-  }, [aliases, sheet, captures]);
+    // An alert that the ledger tab already carries is one transaction, not two;
+    // a row repeated inside one tab is still kept and shown in Review.
+    const ledgerKeys = new Set(sheet.transactions.map(txnSignature));
+    const alertRows = alerts.transactions.filter((txn) => !ledgerKeys.has(txnSignature(txn)));
+    const merged = combine(base, [...sheet.transactions, ...alertRows], captures, aliases);
+    return { ...merged, stats: addStats(sheet.stats, alerts.stats) };
+  }, [aliases, sheet, alerts, captures]);
 
   const refresh = useCallback(async () => {
     if (syncingRef.current) return;
     syncingRef.current = true;
+    lastAttemptRef.current = Date.now();
     setSyncing(true);
     setPhase('syncing');
     setLastAttemptAt(Date.now());
     const current = settingsRef.current;
 
     try {
-      const text = await fetchSheetCsv(current);
+      // Both tabs in one sync: the ledger it was pointed at, and the alerts tab
+      // the Gmail Apps Script writes to. The ledger decides whether the sync
+      // worked; a missing alerts tab is reported and keeps the rows it had.
+      const [ledgerResult, alertsResult] = await Promise.allSettled([
+        fetchSheetCsv(current),
+        fetchTabCsv(current.sheetId, SPENDS_TAB),
+      ]);
+      if (ledgerResult.status === 'rejected') throw ledgerResult.reason;
+      const text = ledgerResult.value;
       const parsed = parseLedger(text);
       if (parsed.transactions.length === 0) {
         throw new SheetError('The sheet has no dated transactions on that tab.');
       }
+
+      let nextSpends = spendsCsvRef.current;
+      let alertsCount = alertsCountRef.current;
+      if (alertsResult.status === 'fulfilled') {
+        nextSpends = alertsResult.value;
+        alertsCount = parseSpendsTab(nextSpends).transactions.length;
+      } else {
+        const reason = alertsResult.reason instanceof Error
+          ? alertsResult.reason.message
+          : String(alertsResult.reason);
+        logWarn(
+          `The “${SPENDS_TAB}” alerts tab could not be read`,
+          `${reason} Keeping the ${alertsCountRef.current} alert rows already on this device.`,
+        );
+      }
+
       const at = Date.now();
       setCsv(text);
+      setSpendsCsv(nextSpends);
       setSource('live');
       setFetchedAt(at);
       setFailure(null);
       setPhase('live');
-      saveCache({ csv: text, fetchedAt: at, sheetId: current.sheetId, gid: current.gid });
+      saveCache({
+        csv: text,
+        spendsCsv: nextSpends,
+        fetchedAt: at,
+        sheetId: current.sheetId,
+        gid: current.gid,
+      });
       logInfo(
-        `Synced ${parsed.transactions.length} sheet rows`,
-        `${parsed.stats.declined} declined · ${parsed.stats.skipped} rows skipped`,
+        `Synced ${parsed.transactions.length} ledger rows + ${alertsCount} alert rows`,
+        `${parsed.stats.declined} declined · ${parsed.stats.skipped} ledger rows skipped`,
       );
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
@@ -142,6 +213,29 @@ export function useSpend(): SpendState {
     }, settings.autoSyncSeconds * 1000);
     return () => window.clearInterval(id);
   }, [settings.autoSyncSeconds, refresh]);
+
+  /**
+   * Coming back to the app re-reads the sheet straight away. Android suspends the
+   * WebView in the background, so the timer alone can leave a phone showing
+   * yesterday's rows; 15s keeps a tab flick from firing a request each time.
+   */
+  useEffect(() => {
+    const onWake = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - lastAttemptRef.current < 15_000) return;
+      void refresh();
+    };
+    document.addEventListener('visibilitychange', onWake);
+    window.addEventListener('focus', onWake);
+    window.addEventListener('online', onWake);
+    window.addEventListener('pageshow', onWake);
+    return () => {
+      document.removeEventListener('visibilitychange', onWake);
+      window.removeEventListener('focus', onWake);
+      window.removeEventListener('online', onWake);
+      window.removeEventListener('pageshow', onWake);
+    };
+  }, [refresh]);
 
   const updateSettings = useCallback((patch: Partial<Settings>) => {
     setSettings((previous) => {
