@@ -88,7 +88,8 @@ accuracy ever matters more than keeping the photos at home.
 | PIN lock (a SHA-256 of the digits, not encryption) | `src/lib/storage.ts` → `src/components/LockScreen.tsx` |
 | Unit tests for the money maths | `src/lib/__tests__/*.test.ts` (`npm test`) |
 | Optional income → "left after net spend" (Settings) | `settings.monthlyIncome` in `src/lib/types.ts`, shown in `src/components/Overview.tsx` |
-| Update check against GitHub releases (never installs) | `src/lib/updates.ts` → Settings ▸ Updates |
+| Update check against GitHub releases (never installs by itself) | `src/lib/updates.ts` → Settings ▸ Updates |
+| Automatic update checks + the in-app update banner (one shared controller) | `src/lib/useUpdates.ts` → `src/components/UpdateBanner.tsx`, Settings ▸ Updates |
 | Windows dev launcher (`dev.bat`, `dev.bat electron`) | `dev.bat` |
 | Paste-a-bank-alert sheet | `src/components/CaptureSheet.tsx` |
 | Printable monthly report | `src/components/ReportView.tsx` (+ the print block in `src/index.css`) |
@@ -96,6 +97,7 @@ accuracy ever matters more than keeping the photos at home.
 | Look and feel, mobile rules, safe areas | `src/index.css` |
 | Shell, nav, month filter, drill-down wiring | `src/App.tsx` |
 | Phone navigation (four tabs + a "More" sheet) | `src/components/MobileMore.tsx` → `src/App.tsx` (`MOBILE_NAV`, `MORE_HINTS`) |
+| Android back gesture, resume refresh, tab haptics | `src/App.tsx` (`@capacitor/app` listener, `tapFeedback`), `android/app/src/main/AndroidManifest.xml` (VIBRATE) |
 | Electron window + CORS-free fetch | `electron/main.cjs`, `electron/preload.cjs` |
 | Android app id, splash, native HTTP | `capacitor.config.ts` |
 | App icon + splash artwork (SVG masters) | `assets/icon.svg`, `assets/icon-foreground.svg`, `assets/icon-round.svg` → `npm run icon` |
@@ -185,7 +187,26 @@ byte count against `Content-Length`, then opens Android's installer through the
 FileProvider. Nothing has to be copied to the phone and no release page has to be
 visited.
 
-The pieces, and the rules they keep:
+### The check runs on its own (`src/lib/useUpdates.ts`)
+
+The check is automatic, the install is not. One controller is shared by the
+banner under the header and by Settings ▸ Updates, so the two can never
+contradict each other:
+
+- **When.** Once ~6 s after launch, whenever the app comes back to the front
+  after an hour away (WebView `visibilitychange`/`focus` and the native
+  `appStateChange`), and every six hours while it is open.
+- **The switch.** Settings ▸ Updates ▸ **Check automatically** (`settings.autoUpdate`,
+  default on). Off means nothing is fetched until **Check** is pressed.
+- **The banner** (`UpdateBanner.tsx`) appears only for a release newer than this
+  build that has not been dismissed; the X stores that version
+  (`spendlens:update-dismissed`) so it is not asked twice. On the APK the button
+  is **Update x.y.z** (or **Allow installs** before the grant); elsewhere it
+  opens Settings ▸ Updates, and no navigation leaves the WebView.
+- **Nothing installs silently.** Android shows its own installer confirmation,
+  and the banner says what it downloaded rather than claiming it installed.
+
+Then the pieces of the install itself, and the rules they keep:
 
 - **The check** (`src/lib/updates.ts`) reads `api.github.com/.../releases/latest`,
   which sends `Access-Control-Allow-Origin: *`, so it works in the WebView. It
@@ -233,7 +254,10 @@ bars. What that means in practice, and where each piece lives:
   `PricingView`, `Breakdown`) — the data is still there from tablet width up.
   `node tmp/phone-audit.mjs` screenshots every screen at 412×915 and prints
   `docScroll`, `innerWidth` and the bar's bottom; both widths must read 412 and
-  the bar's bottom must stay under 915.
+  the bar's bottom must stay under 915. `node tmp/width-audit.mjs` repeats every
+  screen at 320/360/390/412 and exits non-zero if any page is wider than its
+  viewport; `node tmp/update-ui-check.mjs` proves the update banner and the
+  automatic-check switch render on a phone.
 - **Safe area.** `index.html` keeps `viewport-fit=cover`; `.app-header` in
   `src/index.css` carries `padding-top` and the bottom bar carries the bottom
   inset. Capacitor writes the insets as `--safe-area-inset-*` variables, so both
@@ -267,6 +291,16 @@ bars. What that means in practice, and where each piece lives:
   so a WebView `fetch` is blocked even when the sheet is link-shared; the APK goes
   through `CapacitorHttp.get` with a 10 s connect and 25 s read timeout instead.
   This is why the phone reads live data and a desktop browser does not.
+- **The back gesture behaves like Android (0.2.9).** `@capacitor/app`'s
+  `backButton` closes the topmost layer first (search, More, logs, capture,
+  report, category menu, a focused price item), then returns to Overview, and
+  only leaves the app when nothing is left to close. Without it one back press
+  dumped the whole app from any screen.
+- **A tab press answers.** `tapFeedback()` vibrates 8 ms on coarse pointers
+  (`VIBRATE` permission in the manifest); a desktop browser is unaffected.
+- **Touch details.** No long-press callout or image drag, no document-level
+  overscroll glow, the bottom bar clears a landscape notch, and a focused field
+  scrolls 120 dp clear of the keyboard (`scroll-margin-block` in `src/index.css`).
 - **Coming back to the app re-reads the sheet** (`src/lib/useSpend.ts`):
   `visibilitychange`, `focus`, `online` and `pageshow` trigger a refresh, skipped
   when the last read was under 15 s ago. Android suspends the WebView in the

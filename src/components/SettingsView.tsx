@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { CheckCircle2, Download, RefreshCw, ScrollText, Trash2, Upload } from 'lucide-react';
 import type { SpendState } from '../lib/useSpend';
 import { parseSheetInput } from '../lib/sheet';
@@ -9,8 +9,8 @@ import { appendTransactions, pullProfile, pushProfile } from '../lib/proxy';
 import { CATEGORIES } from '../lib/catalog';
 import type { CategoryId } from '../lib/types';
 import { money, relativeTime } from '../lib/format';
-import { checkForUpdates, UPDATE_REPO, type UpdateResult } from '../lib/updates';
-import { ApkUpdater, canInstallApk, installPermission } from '../lib/apk';
+import { UPDATE_REPO } from '../lib/updates';
+import type { UpdatesController } from '../lib/useUpdates';
 import { Card, Empty } from './ui';
 
 const SYNC_OPTIONS = [
@@ -29,6 +29,7 @@ export function SettingsView({
   lock,
   onSetPin,
   onRemovePin,
+  updates,
 }: {
   spend: SpendState;
   onOpenLogs: () => void;
@@ -37,6 +38,8 @@ export function SettingsView({
   lock: LockConfig | null;
   onSetPin: (pin: string) => Promise<void>;
   onRemovePin: () => void;
+  /** The shared update check, so Settings and the launch banner never disagree. */
+  updates: UpdatesController;
 }) {
   const { settings, updateSettings, ledger, source, fetchedAt, phase, syncing, refresh, overrides, clearOverrides } =
     spend;
@@ -58,20 +61,7 @@ export function SettingsView({
   const [pinDraft, setPinDraft] = useState('');
   const [pinConfirm, setPinConfirm] = useState('');
   const [pinNote, setPinNote] = useState<string | null>(null);
-  const [update, setUpdate] = useState<UpdateResult | null>(null);
-  const [checking, setChecking] = useState(false);
-  const [androidInstaller, setAndroidInstaller] = useState(false);
-  const [installAllowed, setInstallAllowed] = useState(false);
-  const [installing, setInstalling] = useState(false);
-  const [installPct, setInstallPct] = useState<number | null>(null);
-
-  // Whether this shell can install an APK at all, and whether Android has
-  // granted "install unknown apps" to it.
-  useEffect(() => {
-    const supported = canInstallApk();
-    setAndroidInstaller(supported);
-    if (supported) void installPermission().then(setInstallAllowed);
-  }, []);
+  const { update, checking, androidInstaller, installAllowed, installing, installPct } = updates;
 
   const recent = logsVersion >= 0 ? getLogs().slice(0, 4) : [];
   const overrideCount = Object.keys(overrides).length;
@@ -170,55 +160,20 @@ export function SettingsView({
   }
 
   async function runUpdateCheck() {
-    setChecking(true);
-    const result = await checkForUpdates(__APP_VERSION__, updateTokenInput);
-    setUpdate(result);
-    setChecking(false);
+    setNote(null);
+    const result = await updates.check();
+    if (result && result.status === 'available') setNote(`${result.latest} is available — the button below installs it.`);
   }
 
   /**
    * The phone's update: download the release APK and hand it to Android's
    * installer. The first time, Android needs the "install unknown apps" grant —
-   * we send the user straight to that screen rather than failing silently.
+   * the controller sends the user straight to that screen rather than failing
+   * silently.
    */
   async function installUpdate() {
-    if (!update?.apkUrl) return;
-
-    const allowed = await installPermission();
-    setInstallAllowed(allowed);
-    if (!allowed) {
-      setNote('Allow “Install unknown apps” for SpendLens, then press Update again.');
-      try {
-        await ApkUpdater.openInstallSettings();
-      } catch (cause) {
-        setNote(`Could not open the Android setting: ${cause instanceof Error ? cause.message : String(cause)}`);
-      }
-      return;
-    }
-
-    setInstalling(true);
-    setInstallPct(0);
-    setNote('Downloading the update…');
-    let listener: { remove: () => Promise<void> } | null = null;
-    try {
-      listener = await ApkUpdater.addListener('progress', ({ received, total }) => {
-        setInstallPct(total > 0 ? Math.min(1, received / total) : null);
-      });
-      const result = await ApkUpdater.install({
-        url: update.apkUrl,
-        fileName: update.apkName ?? `SpendLens-${update.latest}-debug.apk`,
-      });
-      logInfo('Update downloaded', `${result.fileName} · ${(result.bytes / 1_000_000).toFixed(1)} MB`);
-      setNote('Downloaded — confirm the install in the Android dialog that just opened.');
-    } catch (cause) {
-      const message = cause instanceof Error ? cause.message : String(cause);
-      logError('Update download failed', message);
-      setNote(`Update failed: ${message}`);
-    } finally {
-      if (listener) await listener.remove().catch(() => undefined);
-      setInstalling(false);
-      setInstallPct(null);
-    }
+    const message = await updates.install();
+    if (message) setNote(message);
   }
 
   return (
@@ -750,7 +705,7 @@ export function SettingsView({
 
       <Card
         title="Updates"
-        hint={`Compares this build with the newest release on github.com/${UPDATE_REPO}. On Android it downloads the release APK and opens the installer, so an update needs no re-install by hand; the web and desktop builds report and link to the release.`}
+        hint={`Compares this build with the newest release on github.com/${UPDATE_REPO}. With automatic checks on, it does that quietly at launch, when the app comes back to the front, and every six hours. On Android it downloads the release APK and opens the installer, so an update needs no re-install by hand; the web and desktop builds report and link to the release.`}
         action={
           <button type="button" className="pill" onClick={() => void runUpdateCheck()} disabled={checking}>
             <RefreshCw size={12} className={checking ? 'spin' : ''} />
@@ -796,6 +751,37 @@ export function SettingsView({
           </div>
         </div>
 
+        <button
+          type="button"
+          role="switch"
+          aria-checked={settings.autoUpdate !== false}
+          onClick={() => {
+            const next = settings.autoUpdate === false;
+            updateSettings({ autoUpdate: next });
+            setNote(next ? 'Automatic update checks are on.' : 'Automatic update checks are off — use Check.');
+          }}
+          className="mt-3 flex w-full items-center gap-3 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5 text-left active:bg-white/[0.06]"
+        >
+          <span
+            aria-hidden
+            className={`relative h-6 w-10 shrink-0 rounded-full transition ${
+              settings.autoUpdate !== false ? 'bg-violet-400/80' : 'bg-white/15'
+            }`}
+          >
+            <span
+              className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${
+                settings.autoUpdate !== false ? 'left-[18px]' : 'left-0.5'
+              }`}
+            />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[13px] font-medium text-white/85">Check automatically</span>
+            <span className="block text-[11px] leading-snug text-white/40">
+              At launch and when the app returns after an hour away. It only downloads when you press the button.
+            </span>
+          </span>
+        </button>
+
         {update && (
           <div
             className={`mt-3 flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2 text-[12px] ${
@@ -807,7 +793,9 @@ export function SettingsView({
             }`}
           >
             {update.status === 'current' && <CheckCircle2 size={14} className="shrink-0" />}
-            <span className="min-w-0 flex-1">{update.message}</span>
+            {/* Full width on a phone: the message, the button and the age in one
+                row pushed "just now" off the right edge at 412 px. */}
+            <span className="w-full min-w-0 basis-full sm:w-auto sm:basis-auto sm:flex-1">{update.message}</span>
             {update.status === 'available' && androidInstaller && update.apkUrl && (
               <button
                 type="button"
@@ -825,7 +813,9 @@ export function SettingsView({
                     : 'Allow installs'}
               </button>
             )}
-            {update.url && (
+            {/* Not on the APK: there the update button installs it, and a link
+                would navigate the WebView away from the app. */}
+            {update.url && !androidInstaller && (
               <a href={update.url} target="_blank" rel="noreferrer" className="btn shrink-0 px-2.5 py-1 text-[11.5px]">
                 <Download size={12} />
                 Open release

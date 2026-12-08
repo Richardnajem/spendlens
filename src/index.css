@@ -18,6 +18,10 @@ html {
   -webkit-text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
   scroll-behavior: smooth;
+  /* The document is the scroller in the WebView; without this the Android
+   * overscroll glow (and the page pull) show behind the app. */
+  overscroll-behavior-y: none;
+  background-color: #06070e;
 }
 
 body {
@@ -32,6 +36,9 @@ body {
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   overscroll-behavior-y: none;
+  /* A long press on a card should do nothing — no callout, no drag, no "save
+   * image" menu. Fields keep their own selection rules further down. */
+  -webkit-touch-callout: none;
   background-color: #06070e;
   background-image:
     radial-gradient(1100px 620px at 8% -12%, rgba(124, 58, 237, 0.26), transparent 62%),
@@ -64,6 +71,20 @@ select,
 .selectable {
   -webkit-user-select: text;
   user-select: text;
+}
+
+img,
+svg,
+video {
+  -webkit-user-drag: none;
+}
+
+/* The Android keyboard covers the bottom of the screen; a focused field is
+ * scrolled clear of it instead of sitting under the keys. */
+input,
+select,
+textarea {
+  scroll-margin-block: 120px;
 }
 
 ::selection {
@@ -453,8 +474,9 @@ select,
 
 .bottom-bar {
   position: fixed;
-  left: 10px;
-  right: 10px;
+  /* Clears a landscape notch as well as the home indicator. */
+  left: calc(10px + env(safe-area-inset-left, 0px));
+  right: calc(10px + env(safe-area-inset-right, 0px));
   /* Sits above the gesture bar on an edge-to-edge phone. */
   bottom: calc(10px + max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px)));
   z-index: 30;

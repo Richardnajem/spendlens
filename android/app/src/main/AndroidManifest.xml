@@ -38,6 +38,9 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- A short tick under a tab press, so the bar answers like a native one.
+         It is the web vibration API, so it also needs this grant on Android. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!-- In-app update: the ApkUpdater plugin downloads the release APK and asks
          Android to install it. The user still confirms in the system installer. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />

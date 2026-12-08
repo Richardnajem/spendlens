@@ -84,6 +84,8 @@ export interface Settings extends SheetConfig {
   proxyToken: string;
   /** Optional read-only GitHub token, used only by the update check. */
   updateToken: string;
+  /** Check GitHub for a newer release on launch/resume without being asked. */
+  autoUpdate: boolean;
   /** Optional monthly income the user types in; never derived from the data. 0 = not set. */
   monthlyIncome: number;
 }

@@ -209,7 +209,18 @@ export function Activity({
               Clear
             </button>
           )}
-          <button type="button" className="btn ml-auto shrink-0" onClick={exportCsv} disabled={filtered.length === 0}>
+        </div>
+
+        {/* Outside the chip scroller: with `ml-auto` inside it the button sat at
+            x=424 on a 412 px phone — completely off-screen and untappable. The
+            flex row is what lets `ml-auto` right-align it on a wide screen. */}
+        <div className="mt-2.5 flex">
+          <button
+            type="button"
+            className="btn w-full justify-center sm:ml-auto sm:w-auto"
+            onClick={exportCsv}
+            disabled={filtered.length === 0}
+          >
             <Download size={14} />
             Export CSV
           </button>
@@ -246,10 +257,15 @@ export function Activity({
                       const isCredit = txn.kind === 'refund' || txn.kind === 'payment';
                       return (
                         <li key={txn.id} className="row-hover flex items-center gap-3 rounded-lg px-1 py-2.5">
-                          <span className="tnum w-10 shrink-0 text-[11px] text-white/30">{txn.time ?? '—'}</span>
 
                           <div className="min-w-0 flex-1">
                             <p className="flex items-center gap-1.5">
+                              {/* Only a row that has a time prints one: statement
+                                  rows have none, and a fixed gutter left 40 dp of
+                                  em dashes down the whole phone list. */}
+                              {txn.time && (
+                                <span className="tnum shrink-0 text-[11px] text-white/30">{txn.time}</span>
+                              )}
                               <span className="truncate text-[13px] text-white/85">{txn.merchant}</span>
                               {txn.declined && (
                                 <span className="chip shrink-0 border-rose-400/25 bg-rose-400/10 text-[9.5px] text-rose-200">

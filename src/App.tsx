@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { App as NativeApp } from '@capacitor/app';
 import {
   CalendarRange,
   Camera,
@@ -65,6 +67,8 @@ import { LogsDrawer } from './components/LogsDrawer';
 import { MobileMore } from './components/MobileMore';
 import { Pill } from './components/ui';
 import { PeriodMenu } from './components/PeriodMenu';
+import { UpdateBanner } from './components/UpdateBanner';
+import { useUpdates } from './lib/useUpdates';
 
 const NAV = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -104,6 +108,21 @@ const TITLES: Record<View, string> = {
   settings: 'Settings',
 };
 
+/**
+ * A short vibration under a tab press is what makes a bar feel like part of the
+ * phone rather than a page. It fires only on touch screens that expose the API
+ * and is silent everywhere else, so a desktop browser is unaffected.
+ */
+function tapFeedback(): void {
+  try {
+    if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
+    if (!window.matchMedia?.('(pointer: coarse)')?.matches) return;
+    navigator.vibrate(8);
+  } catch {
+    /* no haptics is not an error */
+  }
+}
+
 function currentMonth(): string {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
@@ -130,6 +149,13 @@ export default function App() {
   const spend = useSpend();
   const { ledger, settings, overrides, rules, source, fetchedAt, phase, syncing } = spend;
 
+  // The update check lives here, once, and both the banner under the header and
+  // Settings ▸ Updates read the same result.
+  const updates = useUpdates({
+    enabled: settings.autoUpdate !== false,
+    token: settings.updateToken,
+    current: __APP_VERSION__,
+  });
   const [view, setView] = useState<View>(() => loadUi().view);
   const [month, setMonth] = useState<MonthFilter>(() => loadUi().month);
   const [query, setQuery] = useState('');
@@ -320,6 +346,81 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  /**
+   * Android's back gesture is the detail that decides whether an app feels
+   * native: it closes whatever is open (search, More, logs, a sheet), then goes
+   * back to the first screen, and only leaves the app when nothing is left.
+   * The handler is kept in a ref so the listener is registered once.
+   */
+  const closeTopLayer = useRef<() => boolean>(() => false);
+  useEffect(() => {
+    closeTopLayer.current = () => {
+      if (searchOpen) {
+        setSearchOpen(false);
+        return true;
+      }
+      if (moreOpen) {
+        setMoreOpen(false);
+        return true;
+      }
+      if (logsOpen) {
+        setLogsOpen(false);
+        return true;
+      }
+      if (captureOpen) {
+        setCaptureOpen(false);
+        return true;
+      }
+      if (reportOpen) {
+        setReportOpen(false);
+        return true;
+      }
+      if (catTarget) {
+        setCatTarget(null);
+        return true;
+      }
+      if (pricingFocus) {
+        setPricingFocus(null);
+        return true;
+      }
+      if (view !== 'overview') {
+        setView('overview');
+        return true;
+      }
+      return false;
+    };
+  }, [searchOpen, moreOpen, logsOpen, captureOpen, reportOpen, catTarget, pricingFocus, view]);
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let remove: (() => void) | undefined;
+    void NativeApp.addListener('backButton', () => {
+      if (closeTopLayer.current()) return;
+      void NativeApp.exitApp();
+    }).then((handle) => {
+      remove = () => void handle.remove();
+    });
+    return () => remove?.();
+  }, []);
+
+  // A native shell can come back without a visibility change; re-read the sheet
+  // so the app is not showing yesterday's rows. useSpend skips a read younger
+  // than 15 s, so a duplicate event costs nothing.
+  const refreshRef = useRef(spend.refresh);
+  useEffect(() => {
+    refreshRef.current = spend.refresh;
+  });
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let remove: (() => void) | undefined;
+    void NativeApp.addListener('appStateChange', ({ isActive }) => {
+      if (isActive) void refreshRef.current();
+    }).then((handle) => {
+      remove = () => void handle.remove();
+    });
+    return () => remove?.();
   }, []);
 
   const analysis = useMemo(
@@ -537,7 +638,10 @@ export default function App() {
                       <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${status.dot}`} />
                       <span className="truncate">
                         <span className="sm:hidden">{status.text} · </span>
-                        {monthText} · {analysis.count} payments
+                        {/* On a phone the period is the dropdown on the next line;
+                            naming it here too printed "All time" twice. */}
+                        <span className="hidden lg:inline">{monthText} · </span>
+                        {analysis.count} payments
                         {phase === 'error' ? ' · showing the last good read' : ''}
                       </span>
                     </p>
@@ -639,6 +743,8 @@ export default function App() {
           </header>
 
           <main className="page-shell px-4 pb-28 pt-4 lg:px-8 lg:pb-10 lg:pt-6">
+            <UpdateBanner updates={updates} onDetails={() => setView('settings')} />
+
             {phase === 'error' && (
               <div className="mb-4 flex flex-wrap items-center gap-3 rounded-2xl border border-amber-300/25 bg-amber-300/[0.07] px-4 py-3">
                 <TriangleAlert size={16} className="shrink-0 text-amber-200" />
@@ -765,6 +871,7 @@ export default function App() {
                 lock={lock}
                 onSetPin={setPin}
                 onRemovePin={removePin}
+                updates={updates}
               />
             )}
           </main>
@@ -786,7 +893,10 @@ export default function App() {
             <button
               key={item.id}
               type="button"
-              onClick={() => setView(item.id)}
+              onClick={() => {
+                tapFeedback();
+                setView(item.id);
+              }}
               className={`bottom-item ${view === item.id ? 'bottom-item-active' : ''}`}
               aria-current={view === item.id ? 'page' : undefined}
             >
@@ -797,7 +907,10 @@ export default function App() {
         })}
         <button
           type="button"
-          onClick={() => setMoreOpen(true)}
+          onClick={() => {
+            tapFeedback();
+            setMoreOpen(true);
+          }}
           className={`bottom-item ${MOBILE_NAV.includes(view) ? '' : 'bottom-item-active'}`}
           aria-expanded={moreOpen}
         >

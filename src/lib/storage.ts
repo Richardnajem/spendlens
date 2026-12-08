@@ -11,6 +11,7 @@ export const DEFAULT_SETTINGS: Settings = {
   proxyUrl: '',
   proxyToken: '',
   updateToken: '',
+  autoUpdate: true,
   monthlyIncome: 0,
 };
 
@@ -55,6 +56,7 @@ export function loadSettings(): Settings {
     ...merged,
     budgets: merged.budgets ?? {},
     updateToken: merged.updateToken ?? '',
+    autoUpdate: merged.autoUpdate !== false,
     monthlyIncome: Number.isFinite(merged.monthlyIncome) ? Number(merged.monthlyIncome) : 0,
   };
 }
