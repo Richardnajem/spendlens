@@ -12,6 +12,8 @@ export const DEFAULT_SETTINGS: Settings = {
   proxyToken: '',
   updateToken: '',
   autoUpdate: true,
+  pinnedWidgets: [],
+  pinnedBreakdown: [],
   monthlyIncome: 0,
 };
 
@@ -57,6 +59,12 @@ export function loadSettings(): Settings {
     budgets: merged.budgets ?? {},
     updateToken: merged.updateToken ?? '',
     autoUpdate: merged.autoUpdate !== false,
+    pinnedWidgets: Array.isArray(merged.pinnedWidgets)
+      ? merged.pinnedWidgets.filter((id): id is string => typeof id === 'string')
+      : [],
+    pinnedBreakdown: Array.isArray(merged.pinnedBreakdown)
+      ? merged.pinnedBreakdown.filter((id): id is string => typeof id === 'string')
+      : [],
     monthlyIncome: Number.isFinite(merged.monthlyIncome) ? Number(merged.monthlyIncome) : 0,
   };
 }

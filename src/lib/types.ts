@@ -86,6 +86,10 @@ export interface Settings extends SheetConfig {
   updateToken: string;
   /** Check GitHub for a newer release on launch/resume without being asked. */
   autoUpdate: boolean;
+  /** Overview cards the user pinned with a long press, in pin order. */
+  pinnedWidgets: string[];
+  /** Breakdown cards pinned the same way (ids are prefixed `bd-`). */
+  pinnedBreakdown: string[];
   /** Optional monthly income the user types in; never derived from the data. 0 = not set. */
   monthlyIncome: number;
 }

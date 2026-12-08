@@ -71,6 +71,11 @@ accuracy ever matters more than keeping the photos at home.
 | Settings / overrides / aliases / rules / captures persistence, profile file | `src/lib/storage.ts` |
 | Log surface (localStorage, newest 200) | `src/lib/logger.ts` → Logs drawer + header badge |
 | Screens | `src/components/Overview.tsx`, `MonthlySheet.tsx`, `Breakdown.tsx`, `Activity.tsx`, `Review.tsx`, `SettingsView.tsx` |
+| Overview widgets: the cards, what a long press pins, what each KPI opens | `src/components/Overview.tsx` (the `blocks` map), `src/lib/widgets.ts` (the ids and labels), `src/components/Pinnable.tsx` → `settings.pinnedWidgets` in `src/lib/types.ts` |
+| Breakdown widgets: the same pinning on the Breakdown screen | `src/components/Breakdown.tsx` (`blocks`, ids `bd-*` from `src/lib/widgets.ts`) → `settings.pinnedBreakdown` |
+| Settings ▸ Pinned widgets: order, unpin, pin another | `src/components/SettingsView.tsx` (the “Pinned widgets” card) — it edits the same `settings.pinnedWidgets` array |
+| Which rows are pressable (KPIs, budget rows, refunds, declined, outliers, budget “+N more”) | the `onClick` on each row in `src/components/Overview.tsx` — a row only navigates when the data to show exists |
+| Receipt reader as its own Overview widget | `blocks.receipt` in `src/components/Overview.tsx` → `openReceipt` counter in `src/App.tsx` → `openReceipt` prop in `src/components/PricingView.tsx` |
 | Month-by-month sheet (per-month spend/refunds/net, sort, CSV, month detail, next-up charges) | `src/components/MonthlySheet.tsx` |
 | Pricing: the grocery price log → every item and its usual price, basket, edited prices | `src/lib/pricing.ts` → `src/components/PricingView.tsx` (read by `src/lib/usePricing.ts`) |
 | Which tab holds the grocery price log | `sheet.json` → `pricingTab` (`Grocery_Items`) read through `PRICING_TAB` in `src/lib/sheet-config.ts` |
@@ -100,7 +105,9 @@ accuracy ever matters more than keeping the photos at home.
 | Android back gesture, resume refresh, tab haptics | `src/App.tsx` (`@capacitor/app` listener, `tapFeedback`), `android/app/src/main/AndroidManifest.xml` (VIBRATE) |
 | Electron window + CORS-free fetch | `electron/main.cjs`, `electron/preload.cjs` |
 | Android app id, splash, native HTTP | `capacitor.config.ts` |
-| App icon + splash artwork (SVG masters) | `assets/icon.svg`, `assets/icon-foreground.svg`, `assets/icon-round.svg` → `npm run icon` |
+| App icon + splash artwork (SVG masters) | `assets/icon.svg`, `assets/icon-foreground.svg`, `assets/icon-round.svg` → `npm run icon`;
+| | the adaptive background is `android/app/src/main/res/drawable/ic_launcher_bg.xml` |
+| High-refresh (90/120/144 Hz) screens: the window asks for the panel's fastest mode, cards skip work off screen | `android/app/src/main/java/com/richard/spendlens/MainActivity.java` (`applyHighestRefreshRate`), the `.glass` containment in `src/index.css` |
 | In-app APK update (download + Android installer) | `android/app/src/main/java/com/richard/spendlens/ApkUpdaterPlugin.java` → `src/lib/apk.ts` |
 | Update check (version + release APK asset) | `src/lib/updates.ts` → Settings ▸ Updates |
 | Android Java pin (Gradle 8.14 cannot parse the system JDK 26) | `android/gradle.properties` |
@@ -175,6 +182,8 @@ npm run cap:android      # build + cap sync + debug APK (now ~15 MB: the OCR eng
 npm run icon             # re-rasterise assets/*.svg into the Android mipmaps + splash
 npm run ocr:assets       # re-copy public/ocr without a full build
 npm test                 # vitest: the money maths
+node tmp/pin-audit.mjs           # long-press pin → Pinned → survives reload → unpin
+node tmp/pin-settings-audit.mjs  # Settings reorder/unpin/re-pin, then a Breakdown pin
 ```
 
 `npm run build` runs `scripts/copy-ocr.mjs` first (`prebuild`): it copies the tesseract worker, three wasm core variants and `eng.traineddata` from the installed packages and the model beside the project into `public/ocr/` (~24 MB), which is git-ignored. That is what makes receipt reading work offline; without those files the app falls back to the tesseract.js CDN and says which engine ran. `npm test` runs the vitest suite over the money maths (receipt parsing across layouts, median/price history, pack sizes, shop comparisons and swings, basket cheapest total, budget pacing, receipt matching) — 55 tests.
@@ -234,9 +243,22 @@ already attaches it, and the button is hidden when the release has no APK asset.
 `assets/*.svg` are the masters (`icon.svg` legacy, `icon-round.svg` the circular
 variant, `icon-foreground.svg` the adaptive foreground inside the 61% safe zone).
 `npm run icon` rasterises them with headless Chrome into every mipmap density,
-the adaptive background gradient (`res/drawable/ic_launcher_background.xml`), the
-splash PNGs on `#06070e`, and `public/icon-512.png` for the PWA manifest. Edit the
-SVG, never the PNGs.
+the adaptive foreground, the splash PNGs on `#06070e`, `public/icon-512.png` for
+the PWA manifest and `public/icon.png` (1024 px — electron-builder turns that into
+the Windows `.ico`). Edit the SVG, never the PNGs.
+
+The adaptive **background** is not a PNG: it is a `layer-list` of gradients in
+`android/app/src/main/res/drawable/ic_launcher_bg.xml`, referenced by both
+`mipmap-anydpi-v26/ic_launcher*.xml`. Keep it in step with `assets/icon.svg` —
+the legacy PNGs and the adaptive icon are the same artwork, and the old white
+fallback in `values/ic_launcher_background.xml` is what put a white halo behind
+the mark on launchers that draw the colour instead of the drawable.
+
+The current mark (0.2.9) is a violet→cyan gradient lens over three white bars on a
+deep violet-black squircle: no gloss, no bevel, one saturated idea that still
+reads at 48 px. `node tmp/pin-shots.mjs` and an unzip of the built APK
+(`res/mipmap-xxxhdpi-v4/ic_launcher.png`) are the quickest ways to check what a
+launcher will actually draw.
 
 ### The phone shell (0.2.4)
 
@@ -297,7 +319,46 @@ bars. What that means in practice, and where each piece lives:
   only leaves the app when nothing is left to close. Without it one back press
   dumped the whole app from any screen.
 - **A tab press answers.** `tapFeedback()` vibrates 8 ms on coarse pointers
-  (`VIBRATE` permission in the manifest); a desktop browser is unaffected.
+  (`VIBRATE` permission in the manifest); a desktop browser is unaffected. A long
+  press that lands uses `longPressFeedback()` (two taps) from `src/lib/haptics.ts`.
+- **Widgets pin (0.2.9).** Hold any Overview card for 520 ms and it moves to a
+  **Pinned** section at the top; hold it again to send it back. Right-click does
+  the same on a desktop. `src/components/Pinnable.tsx` owns the gesture — it
+  ignores a press that starts on a control (`button, a, input…`), cancels after
+  12 px of travel so scrolling never pins, and shows a “Keep holding…” overlay
+  whose progress bar is a CSS animation, so a resting finger does not re-render
+  the screen. The pinned ids live in `settings.pinnedWidgets` (storage record
+  `spendlens:settings`), which is why they survive a restart. A card pinned out of
+  a two-card row leaves the other one full width; `node tmp/pin-audit.mjs` proves
+  pin → Pinned section → survives reload → unpin with real touch events.
+  Settings ▸ **Pinned widgets** is the same list with ↑ ↓ and unpin, plus a pill
+  for every card that is not pinned — it is the only place a pin can be reordered
+  without dragging. Unknown ids in the stored array are dropped on display, so a
+  pin from a newer build never renders as a blank row.
+- **Breakdown pins too (0.3.0).** The same gesture on the Breakdown cards, stored
+  separately in `settings.pinnedBreakdown` (its ids are `bd-*`, so the two lists
+  can never collide). Its pressable rows: “What changed” opens that category,
+  “Repeat charges” opens that merchant's history. `node tmp/pin-settings-audit.mjs`
+  walks the whole Settings list — move up, unpin, re-pin — and then pins a
+  Breakdown card with real touch events.
+- **The receipt reader is its own widget (0.2.9).** A card on the Overview shows
+  how many OCR lines are kept and how many have not reached the sheet, with a
+  **Scan a receipt** button that opens Pricing with the reader already up
+  (`openReceipt` counter in `App.tsx`, not a boolean, so a second tap re-opens it).
+- **More things are pressable (0.2.9).** The KPI cards with a destination (most
+  frequent merchant, top category, needs-a-category) show a chevron and open it;
+  budget rows open Settings ▸ Budgets (and “+N more” too); refunds, declined rows
+  and outliers open that merchant in Activity. Rows with nothing to show stay
+  plain text rather than a dead button.
+- **High-refresh screens (0.2.9).** `MainActivity.applyHighestRefreshRate()` asks
+  the window for the fastest mode the panel reports, on launch and on resume, so a
+  120 Hz phone is not left at 60 Hz; a 60 Hz phone is unchanged, and a device that
+  refuses the hint keeps its default. For the frames to be worth having, `.glass`
+  carries `contain: layout paint style` and `content-visibility: auto` (with
+  `contain-intrinsic-size`), so cards below the fold are not laid out or painted.
+  The print block turns both off — otherwise a printed report would drop every
+  card that is “off screen” on paper. This is a code-level guarantee, not a
+  measured 120 Hz result: check it on a high-refresh phone.
 - **Touch details.** No long-press callout or image drag, no document-level
   overscroll glow, the bottom bar clears a landscape notch, and a focused field
   scrolls 120 dp clear of the keyboard (`scroll-margin-block` in `src/index.css`).

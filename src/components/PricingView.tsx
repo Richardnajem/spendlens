@@ -50,6 +50,8 @@ export function PricingView({
   canPush,
   onPushReceipts,
   onOpenSettings,
+  /** Increments when the Overview's receipt widget asks for the reader. */
+  openReceipt = 0,
   focusKey,
   onFocusHandled,
 }: {
@@ -70,6 +72,7 @@ export function PricingView({
   canPush: boolean;
   onPushReceipts: () => void;
   onOpenSettings: () => void;
+  openReceipt?: number;
   /** An item opened from the global search. */
   focusKey?: string | null;
   onFocusHandled: () => void;
@@ -85,6 +88,10 @@ export function PricingView({
   const [category, setCategory] = useState<string>('all');
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [receiptOpen, setReceiptOpen] = useState(false);
+
+  useEffect(() => {
+    if (openReceipt > 0) setReceiptOpen(true);
+  }, [openReceipt]);
 
   useEffect(() => {
     if (!focusKey) return;

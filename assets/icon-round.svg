@@ -1,33 +1,42 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Round (legacy) launcher icon: the same glass background as icon.svg,
+       clipped to a disc, with the mark pulled in so no launcher mask clips it. -->
   <defs>
-    <linearGradient id="bg" x1="0.06" y1="0" x2="0.96" y2="1">
-      <stop offset="0" stop-color="#8b5cf6"/>
-      <stop offset="0.46" stop-color="#4f46e5"/>
-      <stop offset="1" stop-color="#06b6d4"/>
+    <linearGradient id="bg" x1="0.08" y1="0" x2="0.94" y2="1">
+      <stop offset="0" stop-color="#2b1d55"/>
+      <stop offset="0.44" stop-color="#121430"/>
+      <stop offset="1" stop-color="#05070f"/>
     </linearGradient>
-    <linearGradient id="floor" x1="0" y1="0.45" x2="0" y2="1">
-      <stop offset="0" stop-color="#05060f" stop-opacity="0"/>
-      <stop offset="1" stop-color="#05060f" stop-opacity="0.38"/>
-    </linearGradient>
-    <radialGradient id="bloom" cx="0.18" cy="0.02" r="0.92">
-      <stop offset="0" stop-color="#ffffff" stop-opacity="0.34"/>
-      <stop offset="0.55" stop-color="#ffffff" stop-opacity="0.06"/>
-      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    <radialGradient id="aura-top" cx="0.16" cy="0.0" r="0.82">
+      <stop offset="0" stop-color="#a78bfa" stop-opacity="0.62"/>
+      <stop offset="0.42" stop-color="#7c3aed" stop-opacity="0.26"/>
+      <stop offset="1" stop-color="#7c3aed" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="ring" x1="0.1" y1="0" x2="0.9" y2="1">
+    <radialGradient id="aura-bottom" cx="0.94" cy="1.02" r="0.8">
+      <stop offset="0" stop-color="#22d3ee" stop-opacity="0.55"/>
+      <stop offset="0.5" stop-color="#0891b2" stop-opacity="0.2"/>
+      <stop offset="1" stop-color="#0891b2" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.48" r="0.5">
+      <stop offset="0" stop-color="#8b5cf6" stop-opacity="0.34"/>
+      <stop offset="0.7" stop-color="#6366f1" stop-opacity="0.08"/>
+      <stop offset="1" stop-color="#6366f1" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.3"/>
+      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.14"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0.08" y1="0" x2="0.95" y2="1">
+      <stop offset="0" stop-color="#e9d5ff"/>
+      <stop offset="0.38" stop-color="#a78bfa"/>
+      <stop offset="0.74" stop-color="#22d3ee"/>
+      <stop offset="1" stop-color="#67e8f9"/>
+    </linearGradient>
+    <linearGradient id="bars" x1="0.5" y1="1" x2="0.5" y2="0">
       <stop offset="0" stop-color="#ffffff"/>
-      <stop offset="0.6" stop-color="#f0f9ff"/>
-      <stop offset="1" stop-color="#a5f3fc"/>
+      <stop offset="1" stop-color="#d8f5ff"/>
     </linearGradient>
-    <linearGradient id="bars" x1="0" y1="1" x2="0.4" y2="0">
-      <stop offset="0" stop-color="#34d399"/>
-      <stop offset="0.55" stop-color="#67e8f9"/>
-      <stop offset="1" stop-color="#e0f2fe"/>
-    </linearGradient>
-    <radialGradient id="glass" cx="0.36" cy="0.28" r="0.78">
-      <stop offset="0" stop-color="#121a2e"/>
-      <stop offset="1" stop-color="#05070e"/>
-    </radialGradient>
     <clipPath id="disc">
       <circle cx="512" cy="512" r="512"/>
     </clipPath>
@@ -35,21 +44,21 @@
 
   <g clip-path="url(#disc)">
     <rect width="1024" height="1024" fill="url(#bg)"/>
-    <rect width="1024" height="1024" fill="url(#bloom)"/>
-    <rect width="1024" height="1024" fill="url(#floor)"/>
-    <path d="M0 300C0 134 134 0 300 0h280L0 560Z" fill="#ffffff" fill-opacity="0.07"/>
+    <circle cx="120" cy="-10" r="600" fill="url(#aura-top)"/>
+    <circle cx="980" cy="1030" r="620" fill="url(#aura-bottom)"/>
+    <circle cx="512" cy="512" r="470" fill="url(#glow)"/>
 
-    <g transform="translate(512 512) scale(0.88) translate(-512 -504)">
-      <g transform="translate(512 504) scale(1.02) translate(-470 -450)">
-        <circle cx="470" cy="450" r="204" fill="url(#glass)"/>
-        <circle cx="470" cy="450" r="192" fill="none" stroke="url(#ring)" stroke-width="56"/>
-        <path d="M610 590 782 762" stroke="url(#ring)" stroke-width="72" stroke-linecap="round"/>
-        <g fill="url(#bars)">
-          <rect x="392" y="414" width="38" height="92" rx="19"/>
-          <rect x="451" y="360" width="38" height="146" rx="19"/>
-          <rect x="510" y="432" width="38" height="74" rx="19"/>
-        </g>
+    <g transform="translate(512 512) scale(1) translate(-512 -486)">
+      <circle cx="512" cy="486" r="190" fill="#05070f" fill-opacity="0.55"/>
+      <circle cx="512" cy="486" r="190" fill="none" stroke="url(#ring)" stroke-width="58"/>
+      <path d="M646 620 792 766" stroke="url(#ring)" stroke-width="76" stroke-linecap="round"/>
+      <g fill="url(#bars)">
+        <rect x="426" y="498" width="40" height="84" rx="20"/>
+        <rect x="492" y="432" width="40" height="150" rx="20"/>
+        <rect x="558" y="516" width="40" height="66" rx="20"/>
       </g>
     </g>
   </g>
+
+  <circle cx="512" cy="512" r="509" fill="none" stroke="url(#rim)" stroke-width="6"/>
 </svg>

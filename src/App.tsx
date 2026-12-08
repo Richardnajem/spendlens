@@ -32,7 +32,7 @@ import { appendPrices, appendTransactions } from './lib/proxy';
 import { PRICING_TAB } from './lib/sheet-config';
 import { markReceiptsPushed, unsentReceipts } from './lib/receipt-match';
 import type { PriceItem } from './lib/pricing';
-import type { CashSpend, CategoryId } from './lib/types';
+import type { CashSpend, CategoryId, Settings } from './lib/types';
 import { Overview } from './components/Overview';
 import { Breakdown } from './components/Breakdown';
 import { Activity } from './components/Activity';
@@ -69,6 +69,7 @@ import { Pill } from './components/ui';
 import { PeriodMenu } from './components/PeriodMenu';
 import { UpdateBanner } from './components/UpdateBanner';
 import { useUpdates } from './lib/useUpdates';
+import { tapFeedback } from './lib/haptics';
 
 const NAV = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -107,21 +108,6 @@ const TITLES: Record<View, string> = {
   plan: 'The plan',
   settings: 'Settings',
 };
-
-/**
- * A short vibration under a tab press is what makes a bar feel like part of the
- * phone rather than a page. It fires only on touch screens that expose the API
- * and is silent everywhere else, so a desktop browser is unaffected.
- */
-function tapFeedback(): void {
-  try {
-    if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
-    if (!window.matchMedia?.('(pointer: coarse)')?.matches) return;
-    navigator.vibrate(8);
-  } catch {
-    /* no haptics is not an error */
-  }
-}
 
 function currentMonth(): string {
   const now = new Date();
@@ -173,6 +159,9 @@ export default function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [pricingFocus, setPricingFocus] = useState<string | null>(null);
+  // A counter, not a boolean: tapping the receipt widget twice must open the
+  // reader twice, even while Pricing is already the visible screen.
+  const [receiptPrompt, setReceiptPrompt] = useState(0);
   const [lock, setLock] = useState<LockConfig | null>(() => loadLock());
   const [unlocked, setUnlocked] = useState(() => {
     try {
@@ -508,6 +497,22 @@ export default function App() {
     setView('activity');
   }
 
+  /**
+   * Pinned cards live in the settings record, so they survive a reload. Overview
+   * and Breakdown keep separate lists: the same store, one array each.
+   */
+  function togglePinned(list: 'pinnedWidgets' | 'pinnedBreakdown', id: string) {
+    const current = settings[list] ?? [];
+    const next = current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id];
+    spend.updateSettings({ [list]: next } as Partial<Settings>);
+  }
+
+
+  function openReceiptReader() {
+    setReceiptPrompt((previous) => previous + 1);
+    setView('pricing');
+  }
+
   async function pushCaptures() {
     if (!settings.proxyUrl) {
       setView('settings');
@@ -768,11 +773,15 @@ export default function App() {
                 monthLabelText={monthText}
                 budgetMonthLabel={monthLabel(budgetMonth)}
                 statementSummary={statementSummary}
+                receiptStats={{ lines: receipts.length, unsent: unsentReceipts(receipts).length }}
+                pinned={settings.pinnedWidgets ?? []}
+                onTogglePin={(id) => togglePinned('pinnedWidgets', id)}
                 onMerchant={openMerchant}
                 onCategory={openCategory}
                 onCategorise={categoriseMerchant}
                 onEditBudgets={() => setView('settings')}
                 onOpenReview={() => setView('review')}
+                onOpenReceipt={openReceiptReader}
               />
             )}
             {view === 'months' && (
@@ -794,6 +803,8 @@ export default function App() {
                 analysis={analysis}
                 subscriptions={subscriptions}
                 currency={settings.currency}
+                pinned={settings.pinnedBreakdown ?? []}
+                onTogglePin={(id) => togglePinned('pinnedBreakdown', id)}
                 onMerchant={openMerchant}
                 onCategory={openCategory}
                 onCategorise={categoriseMerchant}
@@ -847,6 +858,7 @@ export default function App() {
                 canPush={Boolean(settings.proxyUrl)}
                 onPushReceipts={() => void pushReceipts()}
                 onOpenSettings={() => setView('settings')}
+                openReceipt={receiptPrompt}
                 focusKey={pricingFocus}
                 onFocusHandled={() => setPricingFocus(null)}
               />

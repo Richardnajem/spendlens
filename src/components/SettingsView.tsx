@@ -1,5 +1,16 @@
 import { useState, type FormEvent } from 'react';
-import { CheckCircle2, Download, RefreshCw, ScrollText, Trash2, Upload } from 'lucide-react';
+import {
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Download,
+  Pin,
+  PinOff,
+  RefreshCw,
+  ScrollText,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import type { SpendState } from '../lib/useSpend';
 import { parseSheetInput } from '../lib/sheet';
 import { clearCache, exportProfile, importProfile, type LockConfig } from '../lib/storage';
@@ -12,6 +23,7 @@ import { money, relativeTime } from '../lib/format';
 import { UPDATE_REPO } from '../lib/updates';
 import type { UpdatesController } from '../lib/useUpdates';
 import { Card, Empty } from './ui';
+import { OVERVIEW_WIDGETS } from '../lib/widgets';
 
 const SYNC_OPTIONS = [
   { value: 0, label: 'Manual only' },
@@ -62,6 +74,26 @@ export function SettingsView({
   const [pinConfirm, setPinConfirm] = useState('');
   const [pinNote, setPinNote] = useState<string | null>(null);
   const { update, checking, androidInstaller, installAllowed, installing, installPct } = updates;
+
+  // Only ids this build knows: a pin left by a newer build is ignored here
+  // rather than written back as an unlabelled row.
+  const pinnedIds = (settings.pinnedWidgets ?? []).filter((id) => OVERVIEW_WIDGETS.some((widget) => widget.id === id));
+  const unpinnedWidgets = OVERVIEW_WIDGETS.filter((widget) => !pinnedIds.includes(widget.id));
+  const widgetLabel = (id: string) => OVERVIEW_WIDGETS.find((widget) => widget.id === id)?.label ?? id;
+
+  function setPinnedWidgets(next: string[]) {
+    updateSettings({ pinnedWidgets: next });
+  }
+
+  function movePinned(id: string, by: -1 | 1) {
+    const index = pinnedIds.indexOf(id);
+    const target = index + by;
+    if (index < 0 || target < 0 || target >= pinnedIds.length) return;
+    const next = [...pinnedIds];
+    [next[index], next[target]] = [next[target], next[index]];
+    setPinnedWidgets(next);
+    setNote(`“${widgetLabel(id)}” is now number ${target + 1} on Overview.`);
+  }
 
   const recent = logsVersion >= 0 ? getLogs().slice(0, 4) : [];
   const overrideCount = Object.keys(overrides).length;
@@ -836,6 +868,82 @@ export function SettingsView({
             Android asks for “Install unknown apps” the first time. SpendLens opens that screen for you; turn it on
             for SpendLens only, then press the update button again.
           </p>
+        )}
+      </Card>
+
+      <Card
+        title="Pinned widgets"
+        hint="The same list the Overview uses. Hold a card there (or right-click it) to pin it; reorder the pinned ones here, or unpin one. Breakdown keeps its own pins — hold a card on that screen."
+        action={<span className="chip">{pinnedIds.length} pinned</span>}
+      >
+        {pinnedIds.length === 0 ? (
+          <Empty>Nothing pinned yet — hold any card on the Overview.</Empty>
+        ) : (
+          <ol className="space-y-2">
+            {pinnedIds.map((id, index) => (
+              <li
+                key={id}
+                className="flex items-center gap-1.5 rounded-xl border border-white/8 bg-white/[0.03] px-2.5 py-1.5"
+              >
+                <span className="tnum w-5 shrink-0 text-center text-[11px] text-white/30">{index + 1}</span>
+                <span className="min-w-0 flex-1 truncate text-[13px] text-white/80">{widgetLabel(id)}</span>
+                <button
+                  type="button"
+                  className="pin-step"
+                  onClick={() => movePinned(id, -1)}
+                  disabled={index === 0}
+                  aria-label={`Move ${widgetLabel(id)} up`}
+                  title="Move up"
+                >
+                  <ChevronUp size={15} />
+                </button>
+                <button
+                  type="button"
+                  className="pin-step"
+                  onClick={() => movePinned(id, 1)}
+                  disabled={index === pinnedIds.length - 1}
+                  aria-label={`Move ${widgetLabel(id)} down`}
+                  title="Move down"
+                >
+                  <ChevronDown size={15} />
+                </button>
+                <button
+                  type="button"
+                  className="pin-step text-rose-200/70 hover:text-rose-200"
+                  onClick={() => {
+                    setPinnedWidgets(pinnedIds.filter((entry) => entry !== id));
+                    setNote(`“${widgetLabel(id)}” unpinned. It is back in its usual place.`);
+                  }}
+                  aria-label={`Unpin ${widgetLabel(id)}`}
+                  title="Unpin"
+                >
+                  <PinOff size={15} />
+                </button>
+              </li>
+            ))}
+          </ol>
+        )}
+
+        {unpinnedWidgets.length > 0 && (
+          <div className="mt-3">
+            <p className="text-[10px] uppercase tracking-[0.12em] text-white/30">Pin another</p>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {unpinnedWidgets.map((widget) => (
+                <button
+                  key={widget.id}
+                  type="button"
+                  className="pill"
+                  onClick={() => {
+                    setPinnedWidgets([...pinnedIds, widget.id]);
+                    setNote(`“${widget.label}” pinned to the top of Overview.`);
+                  }}
+                >
+                  <Pin size={11} />
+                  {widget.label}
+                </button>
+              ))}
+            </div>
+          </div>
         )}
       </Card>
 

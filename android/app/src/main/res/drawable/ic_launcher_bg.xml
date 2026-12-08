@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Adaptive-icon background for the SpendLens mark: the deep glass squircle
+     from assets/icon.svg, drawn with layer-list gradients so it scales to every
+     launcher density instead of being flattened into one PNG. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="315"
+                android:type="linear"
+                android:startColor="#1B1436"
+                android:centerColor="#0C1020"
+                android:endColor="#050A12" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:type="radial"
+                android:centerX="0.18"
+                android:centerY="0.02"
+                android:gradientRadius="240dp"
+                android:startColor="#668B5CF6"
+                android:centerColor="#1A7C3AED"
+                android:endColor="#007C3AED" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:type="radial"
+                android:centerX="0.92"
+                android:centerY="1"
+                android:gradientRadius="260dp"
+                android:startColor="#5522D3EE"
+                android:centerColor="#120891B2"
+                android:endColor="#000891B2" />
+        </shape>
+    </item>
+</layer-list>

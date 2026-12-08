@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#FFFFFF</color>
+    <!-- Flat fallback for launchers that draw the colour instead of the
+         @drawable/ic_launcher_bg gradient. It was white, which put a white
+         halo behind the mark on every adaptive icon. -->
+    <color name="ic_launcher_background">#0C1020</color>
 </resources>

@@ -134,8 +134,11 @@ for (const [folder, size] of ADAPTIVE) {
   writePng(`${res}/${folder}/ic_launcher_foreground.png`, await render(foreground, size));
 }
 
-// The web/PWA icon is the same artwork at 512 px.
+// The web/PWA icon is the same artwork at 512 px; electron-builder reads
+// `public/icon.png` (buildResources) and turns it into the Windows .ico, so the
+// desktop shortcut and the taskbar get the same mark.
 writePng('public/icon-512.png', await render(icon, 512));
+writePng('public/icon.png', await render(icon, 1024));
 copyFileSync('assets/icon.svg', 'public/icon.svg');
 
 // Splash screens: the mark on the app's own background, at the sizes Capacitor

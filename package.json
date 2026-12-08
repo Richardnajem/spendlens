@@ -1,7 +1,7 @@
 {
   "name": "spendlens",
   "private": true,
-  "version": "0.2.9",
+  "version": "0.3.0",
   "type": "module",
   "description": "SpendLens — live spending analysis for a Google Sheet ledger: categorises every merchant, explains the pattern, and runs on web, Android APK and Electron.",
   "main": "electron/main.cjs",

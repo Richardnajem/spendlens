@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
+import { Pin } from 'lucide-react';
 import type { Analysis } from '../lib/analytics';
 import { WEEKDAY_LABELS } from '../lib/analytics';
 import type { Subscription } from '../lib/subscriptions';
@@ -7,20 +8,38 @@ import { CATEGORY_BY_ID } from '../lib/catalog';
 import { dayLabel, money, moneyInt, percent, weekdayName } from '../lib/format';
 import { Card, Dot, Empty } from './ui';
 import { Bars, Columns } from './Charts';
+import { PinHeader, PinNotice, Pinnable, usePinNotice } from './Pinnable';
+import { BREAKDOWN_WIDGETS, labelsFor } from '../lib/widgets';
+
+const LABELS = labelsFor(BREAKDOWN_WIDGETS);
 
 interface Props {
   analysis: Analysis;
   subscriptions: Subscription[];
   currency: string;
+  /** Breakdown cards pinned with a long press, stored in settings. */
+  pinned: string[];
+  onTogglePin: (id: string) => void;
   onMerchant: (key: string) => void;
   onCategory: (id: CategoryId) => void;
   onCategorise: (merchantKey: string) => void;
 }
 
-export function Breakdown({ analysis, subscriptions, currency, onMerchant, onCategory, onCategorise }: Props) {
+export function Breakdown({
+  analysis,
+  subscriptions,
+  currency,
+  pinned,
+  onTogglePin,
+  onMerchant,
+  onCategory,
+  onCategorise,
+}: Props) {
   const [showAll, setShowAll] = useState(false);
+  const [notice, setNotice] = usePinNotice();
   const categories = analysis.categories.filter((category) => category.total > 0);
   const merchants = showAll ? analysis.merchants : analysis.merchants.slice(0, 14);
+  const pinnedSet = new Set(pinned);
 
   const weekdayBars = WEEKDAY_LABELS.map((label, index) => ({
     label: label.slice(0, 3),
@@ -37,9 +56,9 @@ export function Breakdown({ analysis, subscriptions, currency, onMerchant, onCat
 
   const maxChange = Math.max(...analysis.changes.map((row) => Math.abs(row.delta)), 1);
 
-  return (
-    <div className="space-y-4 sm:space-y-5">
-      <Card title="Categories" hint="Sorted by spend. Open one to see the payments that make it.">
+  const blocks: Record<string, ReactNode> = {
+    'bd-categories': (
+      <Card title="Categories" className="h-full" hint="Sorted by spend. Open one to see the payments that make it.">
         {categories.length === 0 ? (
           <Empty>No payments counted in this period.</Empty>
         ) : (
@@ -80,15 +99,23 @@ export function Breakdown({ analysis, subscriptions, currency, onMerchant, onCat
           </div>
         )}
       </Card>
+    ),
 
-      {analysis.changes.length > 0 && (
-        <Card
-          title="What changed"
-          hint={`${analysis.month === 'all' ? 'This period' : new Date(analysis.month + '-01T00:00:00').toLocaleDateString('en-GB', { month: 'long' })} against the month before.`}
-        >
-          <ul className="space-y-2.5">
-            {analysis.changes.map((row) => (
-              <li key={row.id}>
+    'bd-changes': analysis.changes.length > 0 ? (
+      <Card
+        title="What changed"
+        className="h-full"
+        hint={`${analysis.month === 'all' ? 'This period' : new Date(analysis.month + '-01T00:00:00').toLocaleDateString('en-GB', { month: 'long' })} against the month before.`}
+      >
+        <ul className="space-y-2.5">
+          {analysis.changes.map((row) => (
+            <li key={row.id}>
+              <button
+                type="button"
+                onClick={() => onCategory(row.id)}
+                className="row-hover w-full rounded-lg px-1 py-1 text-left"
+                title={`Open ${row.label} payments`}
+              >
                 <div className="flex items-center justify-between gap-2 text-[12.5px]">
                   <span className="flex items-center gap-2">
                     <Dot color={row.color} />
@@ -112,14 +139,17 @@ export function Breakdown({ analysis, subscriptions, currency, onMerchant, onCat
                   />
                 </div>
                 <p className="mt-0.5 text-[10.5px] text-white/30">was {moneyInt(row.previous, currency)}</p>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      )}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </Card>
+    ) : null,
 
+    'bd-subscriptions': (
       <Card
         title="Repeat charges"
+        className="h-full"
         hint="Steady interval and steady amount — the pattern a subscription makes. Next date is the observed cadence."
       >
         {subscriptions.length === 0 ? (
@@ -127,63 +157,76 @@ export function Breakdown({ analysis, subscriptions, currency, onMerchant, onCat
         ) : (
           <ul className="divide-y divide-white/5">
             {subscriptions.map((subscription) => (
-              <li key={subscription.key} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5">
-                <Dot color={subscription.color} />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] text-white/80">{subscription.name}</span>
-                  <span className="block text-[10.5px] text-white/35">
-                    {subscription.cadence} · {subscription.count} charges · last {dayLabel(subscription.lastDay)} · next ≈{' '}
-                    {dayLabel(subscription.nextDue)}
+              <li key={subscription.key}>
+                <button
+                  type="button"
+                  onClick={() => onMerchant(subscription.key)}
+                  className="row-hover flex w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-lg px-1 py-2.5 text-left"
+                  title={`Open every ${subscription.name} charge`}
+                >
+                  <Dot color={subscription.color} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px] text-white/80">{subscription.name}</span>
+                    <span className="block text-[10.5px] text-white/35">
+                      {subscription.cadence} · {subscription.count} charges · last {dayLabel(subscription.lastDay)} ·
+                      next ≈ {dayLabel(subscription.nextDue)}
+                    </span>
                   </span>
-                </span>
-                {Math.abs(subscription.priceChange) >= 0.5 && (
-                  <span
-                    className={`chip shrink-0 text-[9.5px] ${
-                      subscription.priceChange > 0
-                        ? 'border-rose-400/30 bg-rose-400/10 text-rose-200'
-                        : 'border-emerald-300/25 bg-emerald-300/5 text-emerald-200/80'
-                    }`}
-                  >
-                    {subscription.priceChange > 0 ? '+' : '−'}
-                    {money(Math.abs(subscription.priceChange), currency)} vs usual
+                  {Math.abs(subscription.priceChange) >= 0.5 && (
+                    <span
+                      className={`chip shrink-0 text-[9.5px] ${
+                        subscription.priceChange > 0
+                          ? 'border-rose-400/30 bg-rose-400/10 text-rose-200'
+                          : 'border-emerald-300/25 bg-emerald-300/5 text-emerald-200/80'
+                      }`}
+                    >
+                      {subscription.priceChange > 0 ? '+' : '−'}
+                      {money(Math.abs(subscription.priceChange), currency)} vs usual
+                    </span>
+                  )}
+                  <span className="tnum shrink-0 text-right">
+                    <span className="block text-[12.5px] text-white/80">{moneyInt(subscription.monthlyCost, currency)}</span>
+                    <span className="block text-[10px] text-white/30">a month</span>
                   </span>
-                )}
-                <span className="tnum shrink-0 text-right">
-                  <span className="block text-[12.5px] text-white/80">{moneyInt(subscription.monthlyCost, currency)}</span>
-                  <span className="block text-[10px] text-white/30">a month</span>
-                </span>
+                </button>
               </li>
             ))}
           </ul>
         )}
       </Card>
+    ),
 
-      <div className="grid gap-4 sm:gap-5 xl:grid-cols-2">
-        <Card title="By weekday" hint="Spend per day of the week in this period." delay={40}>
-          <Columns bars={weekdayBars} currency={currency} height={140} />
-          <p className="mt-3 text-[11.5px] leading-snug text-white/35">{weekendLine(analysis, currency)}</p>
-        </Card>
+    'bd-weekday': (
+      <Card title="By weekday" className="h-full" hint="Spend per day of the week in this period." delay={40}>
+        <Columns bars={weekdayBars} currency={currency} height={140} />
+        <p className="mt-3 text-[11.5px] leading-snug text-white/35">{weekendLine(analysis, currency)}</p>
+      </Card>
+    ),
 
-        <Card
-          title="By time of day"
-          hint={
-            analysis.timedCount > 0
-              ? `${analysis.timedCount} of ${analysis.count} payments carry a time`
-              : 'statements record dates, not times'
-          }
-          delay={80}
-        >
-          <Columns bars={bucketBars} currency={currency} height={140} />
-          <p className="mt-3 text-[11.5px] leading-snug text-white/35">
-            {analysis.timedCount === 0
-              ? 'Only captured alerts carry a time, so the split is not computed rather than guessed.'
-              : 'Only payments with a timestamp are included here.'}
-          </p>
-        </Card>
-      </div>
+    'bd-time': (
+      <Card
+        title="By time of day"
+        className="h-full"
+        hint={
+          analysis.timedCount > 0
+            ? `${analysis.timedCount} of ${analysis.count} payments carry a time`
+            : 'statements record dates, not times'
+        }
+        delay={80}
+      >
+        <Columns bars={bucketBars} currency={currency} height={140} />
+        <p className="mt-3 text-[11.5px] leading-snug text-white/35">
+          {analysis.timedCount === 0
+            ? 'Only captured alerts carry a time, so the split is not computed rather than guessed.'
+            : 'Only payments with a timestamp are included here.'}
+        </p>
+      </Card>
+    ),
 
+    'bd-habits': (
       <Card
         title="Repeat habits"
+        className="h-full"
         hint="Merchants you return to at least every 12 days — monthly figures are this pace, not a prediction."
         delay={40}
       >
@@ -220,9 +263,12 @@ export function Breakdown({ analysis, subscriptions, currency, onMerchant, onCat
           </ul>
         )}
       </Card>
+    ),
 
+    'bd-merchants': (
       <Card
         title="Every merchant"
+        className="h-full"
         hint="Tap the category to change it — the whole history follows."
         delay={40}
         action={
@@ -274,7 +320,9 @@ export function Breakdown({ analysis, subscriptions, currency, onMerchant, onCat
                           {category?.short ?? 'Unsorted'}
                         </button>
                       </td>
-                      <td className="tnum hidden px-1.5 py-2 text-right text-[12px] text-white/45 sm:table-cell">{merchant.count}</td>
+                      <td className="tnum hidden px-1.5 py-2 text-right text-[12px] text-white/45 sm:table-cell">
+                        {merchant.count}
+                      </td>
                       <td className="tnum hidden px-1.5 py-2 text-right text-[12px] text-white/45 sm:table-cell">
                         {money(merchant.avg, currency)}
                       </td>
@@ -289,8 +337,10 @@ export function Breakdown({ analysis, subscriptions, currency, onMerchant, onCat
           </div>
         )}
       </Card>
+    ),
 
-      <Card title="Concentration" hint="How much of the total a few merchants carry." delay={40}>
+    'bd-concentration': (
+      <Card title="Concentration" className="h-full" hint="How much of the total a few merchants carry." delay={40}>
         {analysis.merchants.length === 0 ? (
           <Empty>Nothing counted.</Empty>
         ) : (
@@ -314,6 +364,72 @@ export function Breakdown({ analysis, subscriptions, currency, onMerchant, onCat
           </>
         )}
       </Card>
+    ),
+  };
+
+  /** A row of the default layout, minus whatever has been pinned out of it. */
+  function row(ids: string[], columns: string) {
+    const shown = ids.filter((id) => blocks[id] && !pinnedSet.has(id));
+    if (shown.length === 0) return null;
+    return (
+      <div className={shown.length > 1 ? columns : ''}>
+        {shown.map((id) => (
+          <Pinnable
+            key={id}
+            id={id}
+            label={LABELS[id] ?? id}
+            pinned={false}
+            onToggle={(widgetId) => onTogglePin(widgetId)}
+            onNotice={setNotice}
+            className={shown.length > 1 ? 'h-full' : ''}
+          >
+            {blocks[id]}
+          </Pinnable>
+        ))}
+      </div>
+    );
+  }
+
+  const pinnedWidgets = pinned.filter((id) => blocks[id]);
+
+  return (
+    <div className="space-y-4 sm:space-y-5">
+      {pinnedWidgets.length > 0 && (
+        <section className="space-y-3">
+          <PinHeader count={pinnedWidgets.length} />
+          <div className={`grid gap-4 sm:gap-5 ${pinnedWidgets.length > 1 ? 'xl:grid-cols-2' : ''}`}>
+            {pinnedWidgets.map((id) => (
+              <Pinnable
+                key={`pin-${id}`}
+                id={id}
+                label={LABELS[id] ?? id}
+                pinned
+                onToggle={(widgetId) => onTogglePin(widgetId)}
+                onNotice={setNotice}
+              >
+                {blocks[id]}
+              </Pinnable>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {pinnedWidgets.length === 0 && (
+        <p className="flex items-center gap-1.5 px-1 text-[11.5px] text-white/30">
+          <Pin size={11} />
+          Hold any card to pin it to the top of this screen.
+        </p>
+      )}
+
+      {row(['bd-categories'], '')}
+      {row(['bd-changes'], '')}
+      {row(['bd-subscriptions'], '')}
+      {row(['bd-weekday', 'bd-time'], 'grid gap-4 sm:gap-5 xl:grid-cols-2')}
+      {row(['bd-habits'], '')}
+      {row(['bd-merchants'], '')}
+      {row(['bd-concentration'], '')}
+
+      <PinNotice message={notice} />
     </div>
   );
 }
