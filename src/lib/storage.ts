@@ -1,5 +1,5 @@
 import { DEFAULT_SHEET } from './sheet-config';
-import type { CapturedTxn, CategoryId, Settings } from './types';
+import type { CapturedTxn, CashSpend, CategoryId, Settings } from './types';
 import { error } from './logger';
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -23,6 +23,7 @@ const KEY = {
   rules: 'spendlens:rules',
   basket: 'spendlens:pricing-basket',
   receipts: 'spendlens:receipts',
+  cashSpends: 'spendlens:cash-spends',
   itemCategories: 'spendlens:item-categories',
   watch: 'spendlens:pricing-watch',
   lock: 'spendlens:lock',
@@ -138,6 +139,25 @@ export function loadReceipts(): StoredReceiptEntry[] {
 
 export function saveReceipts(entries: StoredReceiptEntry[]): void {
   writeJson(KEY.receipts, entries);
+}
+
+/** Receipts the user said were paid in cash — one row per receipt, kept here. */
+export function loadCashSpends(): CashSpend[] {
+  const stored = readJson<CashSpend[]>(KEY.cashSpends);
+  if (!Array.isArray(stored)) return [];
+  return stored.filter(
+    (entry) =>
+      entry &&
+      typeof entry.id === 'string' &&
+      typeof entry.day === 'string' &&
+      /^\d{4}-\d{2}-\d{2}$/.test(entry.day) &&
+      Number.isFinite(entry.amount) &&
+      entry.amount > 0,
+  );
+}
+
+export function saveCashSpends(entries: CashSpend[]): void {
+  writeJson(KEY.cashSpends, entries);
 }
 
 /** Item-name overrides from the Pricing screen, keyed by the upper-case name. */
@@ -295,7 +315,7 @@ export function clearCache(): void {
  * list. Version 1 files still import; their missing pieces stay as they are.
  */
 export interface PortableProfile {
-  version: 2;
+  version: 3;
   exportedAt: string;
   overrides: Overrides;
   aliases: Aliases;
@@ -304,6 +324,7 @@ export interface PortableProfile {
   monthlyIncome: number;
   itemCategories: ItemCategories;
   receipts: StoredReceiptEntry[];
+  cashSpends: CashSpend[];
   basket: StoredBasketLine[];
   watchlist: WatchEntry[];
 }
@@ -311,7 +332,7 @@ export interface PortableProfile {
 export function exportProfile(): PortableProfile {
   const settings = loadSettings();
   return {
-    version: 2,
+    version: 3,
     exportedAt: new Date().toISOString(),
     overrides: loadOverrides(),
     aliases: loadAliases(),
@@ -320,6 +341,7 @@ export function exportProfile(): PortableProfile {
     monthlyIncome: settings.monthlyIncome ?? 0,
     itemCategories: loadItemCategories(),
     receipts: loadReceipts(),
+    cashSpends: loadCashSpends(),
     basket: loadPricingBasket(),
     watchlist: loadWatch(),
   };
@@ -328,8 +350,8 @@ export function exportProfile(): PortableProfile {
 export function importProfile(json: unknown): { ok: boolean; detail: string } {
   const profile = json as Partial<PortableProfile> | null;
   const version = (profile as { version?: number } | null)?.version;
-  if (!profile || (version !== 1 && version !== 2)) {
-    return { ok: false, detail: 'That file is not a SpendLens profile (version 1 or 2 expected).' };
+  if (!profile || (version !== 1 && version !== 2 && version !== 3)) {
+    return { ok: false, detail: 'That file is not a SpendLens profile (version 1, 2 or 3 expected).' };
   }
   if (profile.overrides) saveOverrides(profile.overrides as Overrides);
   if (profile.aliases) saveAliases(profile.aliases as Aliases);
@@ -342,6 +364,7 @@ export function importProfile(json: unknown): { ok: boolean; detail: string } {
   });
   if (profile.itemCategories) saveItemCategories(profile.itemCategories as ItemCategories);
   if (profile.receipts) saveReceipts(profile.receipts as StoredReceiptEntry[]);
+  if (profile.cashSpends) saveCashSpends(profile.cashSpends as CashSpend[]);
   if (profile.basket) savePricingBasket(profile.basket as StoredBasketLine[]);
   if (profile.watchlist) saveWatch(profile.watchlist as WatchEntry[]);
 
@@ -352,6 +375,7 @@ export function importProfile(json: unknown): { ok: boolean; detail: string } {
     `${Object.keys(profile.budgets ?? {}).length} budgets`,
     `${Object.keys(profile.itemCategories ?? {}).length} grocery categories`,
     `${(profile.receipts ?? []).length} receipt lines`,
+    `${(profile.cashSpends ?? []).length} cash spends`,
     `${(profile.watchlist ?? []).length} watched items`,
   ];
   return { ok: true, detail: `Imported ${counts.join(', ')}.` };

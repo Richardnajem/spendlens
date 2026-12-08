@@ -1,15 +1,32 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <!-- Adaptive-icon foreground: transparent, and the mark kept inside the
-       central 61% safe zone so no launcher mask can clip the handle. -->
-  <g transform="translate(512 512) scale(0.60) translate(-512 -500)">
-    <g transform="translate(512 500) scale(1.06) translate(-470 -450)">
-      <circle cx="470" cy="450" r="196" fill="#0b0c18"/>
-      <circle cx="470" cy="450" r="196" fill="none" stroke="#ffffff" stroke-width="58"/>
-      <path d="M612 592 790 770" stroke="#ffffff" stroke-width="74" stroke-linecap="round"/>
-      <g fill="#67e8f9" stroke="none">
-        <rect x="392" y="409" width="37" height="96" rx="18"/>
-        <rect x="452" y="355" width="37" height="150" rx="18"/>
-        <rect x="512" y="431" width="37" height="74" rx="18"/>
+  <!-- Adaptive-icon foreground: transparent, mark kept inside the central 61%
+       safe zone so no launcher mask clips the handle or the ring. -->
+  <defs>
+    <linearGradient id="ring" x1="0.1" y1="0" x2="0.9" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.6" stop-color="#f0f9ff"/>
+      <stop offset="1" stop-color="#a5f3fc"/>
+    </linearGradient>
+    <linearGradient id="bars" x1="0" y1="1" x2="0.4" y2="0">
+      <stop offset="0" stop-color="#34d399"/>
+      <stop offset="0.55" stop-color="#67e8f9"/>
+      <stop offset="1" stop-color="#e0f2fe"/>
+    </linearGradient>
+    <radialGradient id="glass" cx="0.36" cy="0.28" r="0.78">
+      <stop offset="0" stop-color="#121a2e"/>
+      <stop offset="1" stop-color="#05070e"/>
+    </radialGradient>
+  </defs>
+
+  <g transform="translate(512 512) scale(1.15) translate(-512 -504)">
+    <g transform="translate(512 504) scale(1.02) translate(-470 -450)">
+      <circle cx="470" cy="450" r="204" fill="url(#glass)"/>
+      <circle cx="470" cy="450" r="192" fill="none" stroke="url(#ring)" stroke-width="56"/>
+      <path d="M610 590 782 762" stroke="url(#ring)" stroke-width="72" stroke-linecap="round"/>
+      <g fill="url(#bars)">
+        <rect x="392" y="414" width="38" height="92" rx="19"/>
+        <rect x="451" y="360" width="38" height="146" rx="19"/>
+        <rect x="510" y="432" width="38" height="74" rx="19"/>
       </g>
     </g>
   </g>

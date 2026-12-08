@@ -1,9 +1,12 @@
 /**
  * Receipt reading.
  *
- * The OCR engine (tesseract.js, English) turns a photo into text. The parser
- * below then proposes line items — but it proposes: every line is shown to the
- * user with its editable name and price, and nothing is added until they say so.
+ * The OCR engine (tesseract.js, English — bundled on the device) turns a photo
+ * into text. The photo is first copied in memory and enhanced (enlarged when
+ * small, grey, full contrast) and read in a receipt-shaped layout; a poor read is
+ * tried once more on the untouched photo, never blended. The parser below then
+ * proposes line items — but it proposes: every line is shown to the user with its
+ * editable name and price, and nothing is added until they say so.
  *
  * Receipts are not one shape. This reads the common ones: price on the right,
  * quantity-first ("2 x 3.50"), till columns ("NAME 2 14.00 28.00"), two-number
@@ -37,6 +40,10 @@ export type OcrEngine = 'local' | 'cdn';
 export interface OcrResult {
   text: string;
   engine: OcrEngine;
+  /** How many times the photo was read; a second pass is only spent when the first read was poor. */
+  passes: number;
+  /** What was done to the photo before reading it, when anything was. */
+  prepared: string | null;
 }
 
 const SKIP =
@@ -321,26 +328,150 @@ function localAssetBase(): string {
   return new URL(`${import.meta.env.BASE_URL}ocr/`, document.baseURI).href;
 }
 
+/** Over this the reader is slower without reading more; under it small print stays small. */
+const MAX_SIDE = 2400;
+const MIN_WIDTH = 1000;
+
+/**
+ * Prepares the photo for the reader: enlarged when it is small, converted to
+ * grey and stretched to full contrast. A phone photo of a till roll is usually
+ * low-contrast grey-on-grey, and tesseract reads that far worse than a plain
+ * black-on-white page. The enhanced copy is only used for reading — the photo
+ * itself is never altered or stored.
+ */
+export async function prepareForOcr(
+  file: File,
+): Promise<{ image: File | HTMLCanvasElement; note: string | null }> {
+  if (typeof document === 'undefined' || typeof createImageBitmap !== 'function') {
+    return { image: file, note: null };
+  }
+
+  let bitmap: ImageBitmap | null = null;
+  try {
+    bitmap = await createImageBitmap(file);
+    const longest = Math.max(bitmap.width, bitmap.height);
+    let scale = longest > MAX_SIDE ? MAX_SIDE / longest : 1;
+    if (bitmap.width * scale < MIN_WIDTH) scale = Math.min(2, MIN_WIDTH / bitmap.width);
+    scale = Math.min(scale, MAX_SIDE / longest);
+
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    if (!context) return { image: file, note: null };
+
+    context.imageSmoothingEnabled = true;
+    context.imageSmoothingQuality = 'high';
+    context.drawImage(bitmap, 0, 0, width, height);
+
+    const frame = context.getImageData(0, 0, width, height);
+    const pixels = frame.data;
+    const histogram = new Uint32Array(256);
+    for (let index = 0; index < pixels.length; index += 4) {
+      const grey = Math.round(pixels[index] * 0.299 + pixels[index + 1] * 0.587 + pixels[index + 2] * 0.114);
+      pixels[index] = grey;
+      histogram[grey] += 1;
+    }
+
+    // Stretch the 2nd…98th percentile to 0…255: the receipt's ink becomes black
+    // and its paper white without clipping a highlight or a shadow.
+    const total = (pixels.length / 4) | 0;
+    const lowCut = total * 0.02;
+    const highCut = total * 0.98;
+    let low = 0;
+    let high = 255;
+    let seen = 0;
+    for (let value = 0; value < 256; value += 1) {
+      seen += histogram[value];
+      if (seen >= lowCut) {
+        low = value;
+        break;
+      }
+    }
+    seen = 0;
+    for (let value = 0; value < 256; value += 1) {
+      seen += histogram[value];
+      if (seen >= highCut) {
+        high = value;
+        break;
+      }
+    }
+    const span = Math.max(1, high - low);
+    for (let index = 0; index < pixels.length; index += 4) {
+      const grey = Math.max(0, Math.min(255, Math.round(((pixels[index] - low) / span) * 255)));
+      pixels[index] = grey;
+      pixels[index + 1] = grey;
+      pixels[index + 2] = grey;
+    }
+    context.putImageData(frame, 0, 0);
+
+    const notes: string[] = [];
+    if (scale > 1.05) notes.push(`enlarged from ${bitmap.width}px wide`);
+    notes.push('grey with full contrast');
+    return { image: canvas, note: notes.join(', ') };
+  } catch {
+    return { image: file, note: null };
+  } finally {
+    bitmap?.close?.();
+  }
+}
+
+/** Which read is better: more priced lines, then the one that adds up to the printed total. */
+function readScore(text: string): number {
+  const parsed = parseReceiptText(text);
+  let score = parsed.lines.length * 10;
+  const sum = parsed.lines.reduce((value, line) => value + line.price * line.qty, 0);
+  if (parsed.total !== null && parsed.lines.length > 0 && Math.abs(sum - (parsed.total + parsed.discounts)) <= 1) {
+    score += 5;
+  }
+  if (parsed.store) score += 2;
+  if (parsed.day) score += 1;
+  return score;
+}
+
 /**
  * Runs OCR. The engine (worker, wasm core, English model) is bundled in
  * `public/ocr/`, so this works with no connection — a photo can be read in a
  * shop basement. If those files are missing (an old build, a stripped publish)
  * it falls back to the tesseract.js CDN, and the result says which one ran so
  * the screen never claims to have been offline when it was not.
+ *
+ * A till roll is a single column of lines, so the reader is told to lay the page
+ * out that way (PSM 4) instead of guessing at columns, and spacing between words
+ * is kept. When that read finds nothing priced, or its lines do not add up to
+ * the printed total, the untouched photo is read once more in the other layout
+ * and the better of the two is returned — never a blend.
  */
 export async function readReceiptImage(
   file: File,
   onProgress: (fraction: number, label: string) => void,
 ): Promise<OcrResult> {
-  const { createWorker } = await import('tesseract.js');
+  const { createWorker, PSM } = await import('tesseract.js');
   const base = localAssetBase();
   const logger = (message: { status?: string; progress?: number }) => {
     if (message.status) onProgress(Math.max(0, Math.min(1, message.progress ?? 0)), message.status);
   };
 
-  const attempts: Array<{ engine: OcrEngine; options: Record<string, unknown> }> = [
-    { engine: 'local', options: { workerPath: `${base}worker.min.js`, corePath: base, langPath: base, gzip: false } },
-    { engine: 'cdn', options: {} },
+  const prepared = await prepareForOcr(file);
+  const passes = [
+    { image: prepared.image, psm: PSM.SINGLE_COLUMN, label: 'reading the lines' },
+    { image: file, psm: PSM.SINGLE_BLOCK, label: 'reading it a second way' },
+  ];
+
+  const attempts: Array<{ engine: OcrEngine; options: Record<string, unknown>; passes: typeof passes }> = [
+    {
+      engine: 'local',
+      options: { workerPath: `${base}worker.min.js`, corePath: base, langPath: base, gzip: false },
+      passes,
+    },
+    // The online copy is a fallback with one pass; it is already the slower path.
+    {
+      engine: 'cdn',
+      options: {},
+      passes: [{ image: file, psm: PSM.SINGLE_COLUMN, label: 'reading the lines' }],
+    },
   ];
 
   let lastMessage = '';
@@ -349,8 +480,31 @@ export async function readReceiptImage(
     try {
       onProgress(0.02, attempt.engine === 'local' ? 'starting the bundled engine' : 'starting the engine');
       worker = await createWorker('eng', 1, { ...attempt.options, logger });
-      const { data } = await worker.recognize(file);
-      return { text: data.text ?? '', engine: attempt.engine };
+
+      let best: { text: string; score: number; passes: number } | null = null;
+      let completed = 0;
+      for (const pass of attempt.passes) {
+        onProgress(0.2, pass.label);
+        await worker.setParameters({
+          tessedit_pageseg_mode: pass.psm,
+          preserve_interword_spaces: '1',
+        });
+        const { data } = await worker.recognize(pass.image);
+        const text = data.text ?? '';
+        completed += 1;
+        const score = readScore(text);
+        if (!best || score > best.score) best = { text, score, passes: completed };
+        // A read that found priced lines which add up is good enough; the second
+        // pass would only spend time to say the same thing.
+        if (score >= 15 && !parseReceiptText(text).warnings.some((warning) => warning.includes('add up'))) break;
+      }
+
+      return {
+        text: best?.text ?? '',
+        engine: attempt.engine,
+        passes: best?.passes ?? completed,
+        prepared: attempt.engine === 'local' ? prepared.note : null,
+      };
     } catch (cause) {
       lastMessage = cause instanceof Error ? cause.message : String(cause);
     } finally {

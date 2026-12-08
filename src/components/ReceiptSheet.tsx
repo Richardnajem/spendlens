@@ -1,9 +1,16 @@
 import { useState } from 'react';
-import { ScanLine, Trash2, X } from 'lucide-react';
+import { Banknote, CreditCard, ScanLine, Trash2, X } from 'lucide-react';
 import { parseReceiptText, readReceiptImage, type OcrEngine, type ParsedReceipt } from '../lib/receipt';
 import { money } from '../lib/format';
 import { error as logError, info as logInfo } from '../lib/logger';
 import type { StoredReceiptEntry } from '../lib/storage';
+import type { CashSpend } from '../lib/types';
+
+/** Today, local time — used only when a cash receipt printed no readable date. */
+function localToday(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
 
 interface Row {
   selected: boolean;
@@ -18,7 +25,12 @@ export function ReceiptSheet({
   onClose,
 }: {
   currency: string;
-  onAdd: (entries: StoredReceiptEntry[]) => void;
+  /**
+   * The confirmed lines, plus the cash row when the receipt was paid in cash.
+   * A card receipt adds no spend row: the statement already has that payment,
+   * and a second row would count it twice.
+   */
+  onAdd: (entries: StoredReceiptEntry[], cash: CashSpend | null) => void;
   onClose: () => void;
 }) {
   const [file, setFile] = useState<File | null>(null);
@@ -34,6 +46,9 @@ export function ReceiptSheet({
   const [error, setError] = useState<string | null>(null);
   const [showText, setShowText] = useState(false);
   const [engine, setEngine] = useState<OcrEngine | null>(null);
+  const [passes, setPasses] = useState(0);
+  const [prepared, setPrepared] = useState<string | null>(null);
+  const [payment, setPayment] = useState<'card' | 'cash'>('card');
 
   function pick(next: File | null) {
     setFile(next);
@@ -43,6 +58,8 @@ export function ReceiptSheet({
     setError(null);
     setPhase('idle');
     setEngine(null);
+    setPasses(0);
+    setPrepared(null);
     setPreview((previous) => {
       if (previous) URL.revokeObjectURL(previous);
       return next ? URL.createObjectURL(next) : null;
@@ -61,6 +78,8 @@ export function ReceiptSheet({
       });
       const text = read.text;
       setEngine(read.engine);
+      setPasses(read.passes);
+      setPrepared(read.prepared);
       const result = parseReceiptText(text);
       setRawText(text);
       setParsed(result);
@@ -70,7 +89,9 @@ export function ReceiptSheet({
       setPhase('ready');
       logInfo(
         'Receipt read',
-        `${result.lines.length} priced lines found · ${read.engine === 'local' ? 'bundled engine, no connection used' : 'online engine'}`,
+        `${result.lines.length} priced lines found · ${read.passes} pass${read.passes === 1 ? '' : 'es'} · ${
+          read.engine === 'local' ? 'bundled engine, no connection used' : 'online engine'
+        }`,
       );
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
@@ -103,8 +124,29 @@ export function ReceiptSheet({
       day: day || null,
       addedAt: Date.now(),
     }));
-    logInfo('Receipt items added', `${entries.length} lines · ${store || 'no shop'}${day ? ` · ${day}` : ''}`);
-    onAdd(entries);
+
+    // Paid in cash: one spend row for the receipt's whole confirmed amount, so it
+    // counts in the totals even though no statement will ever show it. The day is
+    // the receipt's own, or today when the receipt printed none (and says so).
+    const total = ready.reduce((sum, row) => sum + row.price * Math.max(1, Math.round(row.qty)), 0);
+    const cash: CashSpend | null =
+      payment === 'cash' && total > 0
+        ? {
+            id: `cash-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            scanId,
+            store: store.trim(),
+            day: day || localToday(),
+            dayGuessed: !day,
+            amount: Number(total.toFixed(2)),
+            createdAt: Date.now(),
+          }
+        : null;
+
+    logInfo(
+      'Receipt items added',
+      `${entries.length} lines · ${store || 'no shop'}${day ? ` · ${day}` : ''} · ${cash ? 'paid in cash, added to spending' : 'paid by card, already on the statement'}`,
+    );
+    onAdd(entries, cash);
     onClose();
   }
 
@@ -172,7 +214,7 @@ export function ReceiptSheet({
         <p className="mt-2 text-[10.5px] leading-relaxed text-white/30">
           The reader ships with the app, so it works with no connection.{' '}
           {engine === 'local'
-            ? 'This one was read by the bundled engine.'
+            ? `This one was read by the bundled engine${passes > 1 ? ` (${passes} passes, the first read did not add up)` : ''}${prepared ? `; the photo was ${prepared}` : ''}.`
             : engine === 'cdn'
               ? 'The bundled engine could not start here, so the online one was used.'
               : 'If its files are missing, it falls back to an online copy and says so here.'}
@@ -207,49 +249,85 @@ export function ReceiptSheet({
 
             <ul className="mt-2 divide-y divide-white/5">
               {rows.map((row, index) => (
-                <li key={index} className="flex items-center gap-2 py-2">
+                // On a phone the three small controls move to their own line under
+                // the name: five controls in one row gave 44dp targets and the
+                // quantity, price and delete icons ended up touching.
+                <li key={index} className="flex flex-wrap items-center gap-x-2 gap-y-1.5 py-2">
                   <input
                     type="checkbox"
+                    className="h-4 w-4 shrink-0"
                     checked={row.selected}
                     onChange={(event) => update(index, { selected: event.target.checked })}
                     aria-label={`Include ${row.name || 'this line'}`}
                   />
                   <input
-                    className="field flex-1"
+                    className="field min-w-0 flex-1 basis-[calc(100%-2rem)] sm:basis-auto"
                     value={row.name}
                     onChange={(event) => update(index, { name: event.target.value })}
                     placeholder="Item"
                     aria-label="Item name"
                   />
-                  <input
-                    className="field tnum w-[72px] px-2 text-right"
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={row.qty}
-                    onChange={(event) => update(index, { qty: Number(event.target.value) || 1 })}
-                    aria-label="Quantity"
-                  />
-                  <input
-                    className="field tnum w-[92px] px-2 text-right"
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={row.price}
-                    onChange={(event) => update(index, { price: Number(event.target.value) })}
-                    aria-label="Unit price"
-                  />
-                  <button
-                    type="button"
-                    className="rounded-lg p-1.5 text-white/30 hover:bg-white/5 hover:text-rose-200"
-                    onClick={() => setRows((previous) => previous.filter((_, i) => i !== index))}
-                    aria-label="Remove line"
-                  >
-                    <Trash2 size={13} />
-                  </button>
+                  <div className="ml-6 flex flex-1 items-center justify-end gap-2 sm:ml-0 sm:flex-none sm:justify-start">
+                    <input
+                      className="field tnum w-[68px] shrink-0 px-2 text-right"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={row.qty}
+                      onChange={(event) => update(index, { qty: Number(event.target.value) || 1 })}
+                      aria-label="Quantity"
+                    />
+                    <span aria-hidden className="text-[11px] text-white/25">×</span>
+                    <input
+                      className="field tnum w-[88px] shrink-0 px-2 text-right"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={row.price}
+                      onChange={(event) => update(index, { price: Number(event.target.value) })}
+                      aria-label="Unit price"
+                    />
+                    <button
+                      type="button"
+                      className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-white/30 transition hover:bg-white/5 hover:text-rose-200"
+                      onClick={() => setRows((previous) => previous.filter((_, i) => i !== index))}
+                      aria-label="Remove line"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
                 </li>
               ))}
             </ul>
+
+            <div className="mt-4 rounded-2xl border border-white/8 bg-white/[0.02] p-3">
+              <p className="field-label">How was it paid?</p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPayment('card')}
+                  className={`pill ${payment === 'card' ? 'pill-active' : ''}`}
+                  aria-pressed={payment === 'card'}
+                >
+                  <CreditCard size={13} />
+                  Card
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPayment('cash')}
+                  className={`pill ${payment === 'cash' ? 'pill-active' : ''}`}
+                  aria-pressed={payment === 'cash'}
+                >
+                  <Banknote size={13} />
+                  Cash
+                </button>
+              </div>
+              <p className="mt-2 text-[10.5px] leading-relaxed text-white/35">
+                {payment === 'card'
+                  ? 'A card receipt adds no spending row — the bank statement already has that payment, and adding it again would count it twice.'
+                  : `Cash does not reach the card statement, so this adds one ${money(selectedTotal, currency)} spending row for the receipt${day ? '' : ', dated today because the receipt printed no readable date'}. You can remove it from Activity.`}
+              </p>
+            </div>
 
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <button type="button" className="text-[11px] text-white/40 underline-offset-2 hover:text-white/70 hover:underline" onClick={() => setShowText((value) => !value)}>
@@ -266,12 +344,13 @@ export function ReceiptSheet({
               </pre>
             )}
 
-            <div className="mt-3 flex items-center justify-between gap-2">
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
               <p className="text-[10.5px] leading-relaxed text-white/30">
-                Added to this device's price log · Pricing can send them to the sheet.
+                Lines go to this device's price log · Pricing can send them to the sheet.
               </p>
-              <button type="button" className="btn btn-primary" onClick={add}>
-                Add {rows.filter((row) => row.selected).length} to Pricing
+              <button type="button" className="btn btn-primary shrink-0" onClick={add}>
+                Add {rows.filter((row) => row.selected).length}
+                {payment === 'cash' ? ' + cash spend' : ''}
               </button>
             </div>
           </div>

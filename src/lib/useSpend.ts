@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { CapturedTxn, ParsedLedger, ParseStats, Settings, Txn } from './types';
+import type { CapturedTxn, CashSpend, ParsedLedger, ParseStats, Settings, Txn } from './types';
 import { parseLedger, parseSpendsTab } from './parse';
 import { combine, mergeLedger, type MergedLedger } from './merge';
 import { captureFromDraft, type CaptureDraft } from './capture';
@@ -9,12 +9,14 @@ import {
   loadAliases,
   loadCache,
   loadCaptures,
+  loadCashSpends,
   loadOverrides,
   loadRules,
   loadSettings,
   saveAliases,
   saveCache,
   saveCaptures,
+  saveCashSpends,
   saveOverrides,
   saveRules,
   saveSettings,
@@ -66,6 +68,8 @@ export interface SpendState {
   settings: Settings;
   overrides: Overrides;
   captures: CapturedTxn[];
+  /** Receipts the user said were paid in cash, one row per receipt. */
+  cashSpends: CashSpend[];
   aliases: Aliases;
   rules: CustomRule[];
   source: DataSource;
@@ -79,6 +83,8 @@ export interface SpendState {
   clearOverrides: () => void;
   addCapture: (draft: CaptureDraft) => CapturedTxn;
   removeCapture: (id: string) => void;
+  addCashSpend: (spend: CashSpend) => void;
+  removeCashSpend: (id: string) => void;
   setAlias: (from: string, to: string) => void;
   removeAlias: (from: string) => void;
   addRule: (pattern: string, category: CustomRule['category']) => void;
@@ -95,6 +101,7 @@ export function useSpend(): SpendState {
   const [settings, setSettings] = useState<Settings>(() => loadSettings());
   const [overrides, setOverrides] = useState<Overrides>(() => loadOverrides());
   const [captures, setCaptures] = useState<CapturedTxn[]>(() => loadCaptures());
+  const [cashSpends, setCashSpends] = useState<CashSpend[]>(() => loadCashSpends());
   const [aliases, setAliases] = useState<Aliases>(() => loadAliases());
   const [rules, setRules] = useState<CustomRule[]>(() => loadRules());
 
@@ -130,9 +137,9 @@ export function useSpend(): SpendState {
     // a row repeated inside one tab is still kept and shown in Review.
     const ledgerKeys = new Set(sheet.transactions.map(txnSignature));
     const alertRows = alerts.transactions.filter((txn) => !ledgerKeys.has(txnSignature(txn)));
-    const merged = combine(base, [...sheet.transactions, ...alertRows], captures, aliases);
+    const merged = combine(base, [...sheet.transactions, ...alertRows], captures, aliases, cashSpends);
     return { ...merged, stats: addStats(sheet.stats, alerts.stats) };
-  }, [aliases, sheet, alerts, captures]);
+  }, [aliases, sheet, alerts, captures, cashSpends]);
 
   const refresh = useCallback(async () => {
     if (syncingRef.current) return;
@@ -272,6 +279,24 @@ export function useSpend(): SpendState {
     return capture;
   }, []);
 
+  const addCashSpend = useCallback((spend: CashSpend) => {
+    setCashSpends((previous) => {
+      const next = [spend, ...previous.filter((row) => row.id !== spend.id)];
+      saveCashSpends(next);
+      return next;
+    });
+    logInfo('Cash spend recorded', `${spend.amount.toFixed(2)}${spend.store ? ` at ${spend.store}` : ''} · ${spend.day}`);
+  }, []);
+
+  const removeCashSpend = useCallback((id: string) => {
+    setCashSpends((previous) => {
+      const next = previous.filter((row) => row.id !== id);
+      saveCashSpends(next);
+      return next;
+    });
+    logInfo('Cash spend removed', id);
+  }, []);
+
   const removeCapture = useCallback((id: string) => {
     setCaptures((previous) => {
       const next = previous.filter((capture) => capture.id !== id);
@@ -335,6 +360,7 @@ export function useSpend(): SpendState {
     settings,
     overrides,
     captures,
+    cashSpends,
     aliases,
     rules,
     source,
@@ -348,6 +374,8 @@ export function useSpend(): SpendState {
     clearOverrides,
     addCapture,
     removeCapture,
+    addCashSpend,
+    removeCashSpend,
     setAlias,
     removeAlias,
     addRule,

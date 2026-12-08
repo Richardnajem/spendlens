@@ -41,7 +41,7 @@ export function Review({
   const shownSheetOnly = showAllSheetOnly ? sheetOnly : sheetOnly.slice(0, 6);
 
   const byOrigin = useMemo(() => {
-    const counts = { statement: 0, sheet: 0, capture: 0 };
+    const counts = { statement: 0, sheet: 0, capture: 0, receipt: 0 };
     for (const txn of ledger.transactions) counts[txn.origin] += 1;
     return counts;
   }, [ledger.transactions]);

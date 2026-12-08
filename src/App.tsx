@@ -30,7 +30,7 @@ import { appendPrices, appendTransactions } from './lib/proxy';
 import { PRICING_TAB } from './lib/sheet-config';
 import { markReceiptsPushed, unsentReceipts } from './lib/receipt-match';
 import type { PriceItem } from './lib/pricing';
-import type { CategoryId } from './lib/types';
+import type { CashSpend, CategoryId } from './lib/types';
 import { Overview } from './components/Overview';
 import { Breakdown } from './components/Breakdown';
 import { Activity } from './components/Activity';
@@ -162,12 +162,15 @@ export default function App() {
     savePricingBasket(next);
   }
 
-  function addReceipts(entries: StoredReceiptEntry[]) {
+  function addReceipts(entries: StoredReceiptEntry[], cash: CashSpend | null) {
     setReceipts((previous) => {
       const next = [...entries, ...previous];
       saveReceipts(next);
       return next;
     });
+    // A receipt paid in cash also becomes one spending row; a card receipt does
+    // not, because the statement already carries that payment.
+    if (cash) spend.addCashSpend(cash);
   }
 
   // Functional update: "Apply all" calls this once per item in one tick, and a
@@ -703,6 +706,7 @@ export default function App() {
                 merchant={merchantFilter}
                 clearMerchant={() => setMerchantFilter(null)}
                 onCategorise={categoriseMerchant}
+                onRemoveCashSpend={spend.removeCashSpend}
               />
             )}
             {view === 'review' && (
@@ -727,6 +731,7 @@ export default function App() {
                 setLines={updateBasket}
                 receipts={receipts}
                 onAddReceipt={addReceipts}
+                cashScanIds={spend.cashSpends.map((entry) => entry.scanId ?? '').filter(Boolean)}
                 itemCategories={itemCategories}
                 onSetCategory={setItemCategory}
                 transactions={ledger.transactions}

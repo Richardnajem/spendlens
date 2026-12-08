@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Download, Search, X } from 'lucide-react';
+import { Download, Search, Trash2, X } from 'lucide-react';
 import type { Analysis } from '../lib/analytics';
 import type { CategoryId, Txn } from '../lib/types';
 import type { Overrides, CustomRule } from '../lib/storage';
@@ -23,6 +23,7 @@ const ORIGIN_LABEL: Record<Txn['origin'], string> = {
   statement: 'stmt',
   sheet: 'sheet',
   capture: 'capture',
+  receipt: 'cash',
 };
 
 interface Props {
@@ -37,6 +38,8 @@ interface Props {
   merchant: string | null;
   clearMerchant: () => void;
   onCategorise: (key: string) => void;
+  /** Removes a cash spend recorded from a receipt; ids are `cash-<cash spend id>`. */
+  onRemoveCashSpend?: (id: string) => void;
 }
 
 export function Activity({
@@ -51,6 +54,7 @@ export function Activity({
   merchant,
   clearMerchant,
   onCategorise,
+  onRemoveCashSpend,
 }: Props) {
   const [sort, setSort] = useState<Sort>('newest');
   const [kind, setKind] = useState<KindFilter>('spent');
@@ -279,6 +283,18 @@ export function Activity({
                             {isCredit ? '+' : ''}
                             {money(txn.amount, currency)}
                           </span>
+
+                          {txn.origin === 'receipt' && onRemoveCashSpend && (
+                            <button
+                              type="button"
+                              className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-white/25 transition hover:bg-white/5 hover:text-rose-200"
+                              onClick={() => onRemoveCashSpend(txn.id.replace(/^cash-/, ''))}
+                              aria-label={`Remove the cash spend for ${txn.merchant}`}
+                              title="Remove this cash spend (the receipt lines in Pricing stay)"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          )}
                         </li>
                       );
                     })}

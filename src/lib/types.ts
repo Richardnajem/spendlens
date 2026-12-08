@@ -25,8 +25,8 @@ export interface Category {
 
 /** What the row actually is. Only purchases and fees are spending. */
 export type TxnKind = 'purchase' | 'refund' | 'payment' | 'fee';
-/** Where the row came from: a parsed statement, the sheet, or a capture. */
-export type TxnOrigin = 'statement' | 'sheet' | 'capture';
+/** Where the row came from: a parsed statement, the sheet, a capture, or a scanned receipt. */
+export type TxnOrigin = 'statement' | 'sheet' | 'capture' | 'receipt';
 
 export interface Txn {
   id: string;
@@ -99,6 +99,23 @@ export interface CapturedTxn {
   amount: number;
   kind: TxnKind;
   declined: boolean;
+}
+
+/**
+ * A receipt the user said was paid in cash. It is one row for the whole
+ * receipt (not one per line) and it is local to this device: no statement can
+ * ever show it, because cash never reaches the card.
+ */
+export interface CashSpend {
+  id: string;
+  /** The scan the receipt lines were added under, when there was one. */
+  scanId?: string;
+  store: string;
+  /** YYYY-MM-DD. `dayGuessed` says the receipt printed no date and this is the day it was added. */
+  day: string;
+  dayGuessed?: boolean;
+  amount: number;
+  createdAt: number;
 }
 
 export type LogLevel = 'info' | 'warn' | 'error';

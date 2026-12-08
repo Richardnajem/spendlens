@@ -16,6 +16,7 @@ import { usePricing } from '../lib/usePricing';
 import { GROCERY_CATEGORIES, groceryColor } from '../lib/item-catalog';
 import { groupReceipts, matchReceipt, type ReceiptGroup } from '../lib/receipt-match';
 import type { StoredReceiptEntry, WatchEntry } from '../lib/storage';
+import type { CashSpend } from '../lib/types';
 import type { Txn } from '../lib/types';
 import { dayLabel, money, moneyInt, percent, relativeTime } from '../lib/format';
 import { info as logInfo } from '../lib/logger';
@@ -37,8 +38,9 @@ export function PricingView({
   currency,
   lines,
   setLines,
-  receipts,
-  onAddReceipt,
+      receipts,
+    onAddReceipt,
+    cashScanIds,
   itemCategories,
   onSetCategory,
   transactions,
@@ -56,7 +58,9 @@ export function PricingView({
   lines: BasketLine[];
   setLines: (lines: BasketLine[]) => void;
   receipts: StoredReceiptEntry[];
-  onAddReceipt: (entries: StoredReceiptEntry[]) => void;
+  onAddReceipt: (entries: StoredReceiptEntry[], cash: CashSpend | null) => void;
+  /** Cash receipts already counted as spending, so a scan says so instead of "no card row". */
+  cashScanIds: string[];
   itemCategories: Record<string, string>;
   onSetCategory: (key: string, category: string) => void;
   transactions: Txn[];
@@ -759,6 +763,7 @@ export function PricingView({
           <ul className="divide-y divide-white/5">
             {groups.map((group) => {
               const match = matchReceipt(group, transactions);
+              const paidCash = group.lines.some((line) => line.scanId && cashScanIds.includes(line.scanId));
               return (
                 <li key={group.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 py-2 text-[12px]">
                   <span className="min-w-0 flex-1">
@@ -778,6 +783,14 @@ export function PricingView({
                     <Plus size={12} />
                     Basket
                   </button>
+                  {paidCash && (
+                    <span
+                      className="chip shrink-0 border-cyan-300/25 bg-cyan-300/10 text-[10px] text-cyan-100"
+                      title="Recorded as a cash spend on this device"
+                    >
+                      paid in cash
+                    </span>
+                  )}
                   {match ? (
                     <span
                       className={`chip shrink-0 text-[10px] ${

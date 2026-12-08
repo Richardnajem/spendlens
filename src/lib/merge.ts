@@ -1,5 +1,5 @@
 import statementsFile from '../data/statements.json';
-import type { CapturedTxn, StatementMeta, StatementTxn, Txn } from './types';
+import type { CapturedTxn, CashSpend, StatementMeta, StatementTxn, Txn } from './types';
 import { isoDay, merchantKey, merchantName } from './parse';
 
 interface StatementsFile {
@@ -57,6 +57,29 @@ export function fromCapture(capture: CapturedTxn): Txn {
     declined: capture.declined,
     kind: capture.kind,
     origin: 'capture',
+  };
+}
+
+/**
+ * A receipt the user said was paid in cash becomes one purchase row. It is
+ * never matched against a statement, because cash does not go through the card;
+ * every such row is labelled "receipt" wherever it is shown.
+ */
+export function fromCashSpend(spend: CashSpend): Txn {
+  const [y, m, d] = spend.day.split('-').map(Number);
+  const store = spend.store.trim();
+  return {
+    id: `cash-${spend.id}`,
+    ts: new Date(y, m - 1, d).getTime(),
+    day: spend.day,
+    time: null,
+    raw: `CASH${store ? ` · ${store}` : ''}${spend.dayGuessed ? ' · date not printed, dated when added' : ''}`,
+    merchant: store || 'Cash purchase',
+    key: merchantKey(store || 'CASH PURCHASE'),
+    amount: spend.amount,
+    declined: false,
+    kind: 'purchase',
+    origin: 'receipt',
   };
 }
 
@@ -134,6 +157,7 @@ export function combine(
   sheetTxns: Txn[],
   captures: CapturedTxn[],
   aliases: Record<string, string> = {},
+  cashSpends: CashSpend[] = [],
 ): MergedLedger {
   const applyAlias = (txn: Txn): Txn => {
     const alias = aliases[txn.key];
@@ -182,6 +206,11 @@ export function combine(
     if (dayInCoverage(txn.day, base.coverage) && matchesStatement(txn)) continue;
     extra.push(txn);
   }
+
+  // Cash spends are added as they were confirmed. A cash purchase cannot be on
+  // the card statement, so there is nothing to de-duplicate them against — and
+  // a card receipt scanned by mistake is never turned into one of these.
+  for (const spend of cashSpends) extra.push(applyAlias(fromCashSpend(spend)));
 
   const transactions = [...base.transactions, ...extra].sort((a, b) => {
     if (a.day !== b.day) return a.day.localeCompare(b.day);
