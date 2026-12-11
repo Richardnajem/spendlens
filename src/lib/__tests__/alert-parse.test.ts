@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseSpendsTab } from '../parse';
+import { parseLedger, parseSpendsTab } from '../parse';
 
 /** The header + rows the Gmail Apps Script appends to the New_Spends tab. */
 const CSV = [
@@ -39,5 +39,57 @@ describe('the alerts tab (New_Spends)', () => {
 
   it('has nothing to say about an empty tab', () => {
     expect(parseSpendsTab('').transactions).toEqual([]);
+  });
+
+  it('counts an alert the script appended twice once, and says how many', () => {
+    const twice = [
+      CSV,
+      '"07/12/2026, 1:27 pm","CARREFOUR, ABU DHABI ARE. Avl balance AED 5,000.00",182.75,Approved Payment',
+      '"11/13/2026, 09:41:00","TALABAT.COM",58.5,Approved Payment',
+    ].join('\n');
+    const parsed = parseSpendsTab(twice);
+    expect(parsed.transactions.map((txn) => txn.amount)).toEqual([58.5, 182.75, 0]);
+    expect(parsed.stats.repeats).toBe(2);
+    // The dropped copies are kept for Review, named with the tab they came from.
+    expect(parsed.repeated.map((row) => `${row.tab}:${row.txn.merchant}:${row.txn.time}`)).toEqual([
+      'New_Spends:Carrefour:13:27',
+      'New_Spends:Talabat:09:41',
+    ]);
+  });
+
+  it('does not collapse two same-priced rows with no time into one', () => {
+    const noTime = [
+      'Date,Source / Message,Amount,Status / Notes',
+      '"07/12/2026","MORNING STAR BAKERY, Abu Dhabi","1.25",Approved Payment',
+      '"07/12/2026","MORNING STAR BAKERY, Abu Dhabi","1.25",Approved Payment',
+    ].join('\n');
+    const parsed = parseSpendsTab(noTime);
+    expect(parsed.transactions).toHaveLength(2);
+    expect(parsed.stats.repeats).toBe(0);
+  });
+});
+
+describe('the ledger tab', () => {
+  const LEDGER = [
+    'Date,Source,Amount',
+    '"4/21/2026 17:30:11","HASBANI RESTURANT LL, ABU DHABI","24.21"',
+    '"4/21/2026 17:30:11","HASBANI RESTURANT LL, ABU DHABI","24.21"',
+    '"4/22/2026","amazon","500"',
+  ].join('\n');
+
+  it('counts a line the tab carries twice once', () => {
+    const parsed = parseLedger(LEDGER);
+    expect(parsed.transactions).toHaveLength(2);
+    expect(parsed.stats.repeats).toBe(1);
+    expect(parsed.repeated[0].tab).toBe('the ledger tab');
+    expect(parsed.repeated[0].txn.time).toBe('17:30');
+  });
+
+  it('keeps two undated rows of the same amount', () => {
+    const parsed = parseLedger(
+      ['Date,Source,Amount', '"4/22/2026","amazon","500"', '"4/22/2026","amazon","500"'].join('\n'),
+    );
+    expect(parsed.transactions).toHaveLength(2);
+    expect(parsed.stats.repeats).toBe(0);
   });
 });

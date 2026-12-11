@@ -1,6 +1,7 @@
-import type { CategoryId, ParsedLedger, Txn } from './types';
+import type { CategoryId, ParsedLedger, RepeatedRow, Txn } from './types';
 import { categoryFor, categoryForWithCustom, CATEGORY_BY_ID } from './catalog';
 import { parseCsv } from './csv';
+import { SPENDS_TAB } from './sheet-config';
 
 const DATE_RE = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/;
 
@@ -93,6 +94,16 @@ export function merchantKey(raw: string): string {
     .trim() || 'UNLABELLED';
 }
 
+/**
+ * Two sheet rows are the same payment when every identifying detail matches,
+ * including the time to the minute. A row that carries no time is never
+ * treated as a repeat — two coffees on the same day at the same price are a
+ * repeat a person has to judge, not one the parser may collapse.
+ */
+function paymentSignature(txn: Pick<Txn, 'day' | 'time' | 'amount' | 'key' | 'declined'>): string {
+  return `${txn.day}|${txn.time}|${txn.amount.toFixed(2)}|${txn.key}|${txn.declined ? 'declined' : 'ok'}`;
+}
+
 function parseAmount(cell: string): number | null {
   const cleaned = cell.replace(/[^0-9.,-]/g, '').replace(/,/g, '');
   if (!cleaned || cleaned === '-' || cleaned === '.') return null;
@@ -113,6 +124,8 @@ export function parseLedger(csv: string): ParsedLedger {
   const rows = parseCsv(csv).filter((cells) => cells.some((cell) => cell.trim() !== ''));
 
   const transactions: Txn[] = [];
+  const repeated: RepeatedRow[] = [];
+  const seen = new Set<string>();
   let skipped = 0;
   let declined = 0;
   let unlabelled = 0;
@@ -143,8 +156,7 @@ export function parseLedger(csv: string): ParsedLedger {
     if (isDeclined) declined += 1;
 
     const day = `${year}-${pad(month)}-${pad(dayOfMonth)}`;
-
-    transactions.push({
+    const txn: Txn = {
       id: `sheet-${index}`,
       ts: new Date(year, month - 1, dayOfMonth).getTime(),
       day,
@@ -156,24 +168,39 @@ export function parseLedger(csv: string): ParsedLedger {
       declined: isDeclined,
       kind: 'purchase',
       origin: 'sheet',
-    });
+    };
+    // The tab can carry the same line twice; it is one payment, and the count is
+    // reported rather than hidden.
+    if (txn.time) {
+      const signature = paymentSignature(txn);
+      if (seen.has(signature)) {
+        repeated.push({ tab: 'the ledger tab', txn });
+        return;
+      }
+      seen.add(signature);
+    }
+    transactions.push(txn);
   });
 
   transactions.sort((a, b) =>
     a.day === b.day ? (a.time ?? '').localeCompare(b.time ?? '') : a.day.localeCompare(b.day),
   );
 
-  return {
+    return {
     transactions,
+    repeated,
     stats: {
       rows: Math.max(0, rows.length - 1),
       parsed: transactions.length,
       skipped,
       declined,
       unlabelled,
+      repeats: repeated.length,
     },
   };
 }
+
+
 
 /**
  * A date as the alerts tab holds it: "07/12/2026, 1:27 pm" (the SMS text),
@@ -231,6 +258,8 @@ export function parseSpendsTab(csv: string): ParsedLedger {
   const rows = parseCsv(csv).filter((cells) => cells.some((cell) => cell.trim() !== ''));
 
   const transactions: Txn[] = [];
+  const repeated: RepeatedRow[] = [];
+  const seen = new Set<string>();
   let skipped = 0;
   let declined = 0;
   let unlabelled = 0;
@@ -265,7 +294,7 @@ export function parseSpendsTab(csv: string): ParsedLedger {
     if (!raw) unlabelled += 1;
     if (isDeclined) declined += 1;
 
-    transactions.push({
+    const txn: Txn = {
       id: `spends-${index}`,
       ts: new Date(parsedDate.day).getTime(),
       day: parsedDate.day,
@@ -277,7 +306,19 @@ export function parseSpendsTab(csv: string): ParsedLedger {
       declined: isDeclined,
       kind: 'purchase',
       origin: 'sheet',
-    });
+    };
+    // The Apps Script can append the same alert twice (a restart re-reads the
+    // same page of mail). Same day, same minute, same amount and merchant is one
+    // card event, not two; a row with no time is never collapsed.
+    if (txn.time) {
+      const signature = paymentSignature(txn);
+      if (seen.has(signature)) {
+        repeated.push({ tab: SPENDS_TAB, txn });
+        return;
+      }
+      seen.add(signature);
+    }
+    transactions.push(txn);
   });
 
   transactions.sort((a, b) =>
@@ -286,12 +327,14 @@ export function parseSpendsTab(csv: string): ParsedLedger {
 
   return {
     transactions,
+    repeated,
     stats: {
       rows: Math.max(0, rows.length - 1),
       parsed: transactions.length,
       skipped,
       declined,
       unlabelled,
+      repeats: repeated.length,
     },
   };
 }

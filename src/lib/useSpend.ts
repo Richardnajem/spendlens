@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { CapturedTxn, CashSpend, ParsedLedger, ParseStats, Settings, Txn } from './types';
+import type { CapturedTxn, CashSpend, ParsedLedger, ParseStats, RepeatedRow, Settings, Txn } from './types';
 import { parseLedger, parseSpendsTab } from './parse';
 import { combine, mergeLedger, type MergedLedger } from './merge';
 import { captureFromDraft, type CaptureDraft } from './capture';
@@ -41,7 +41,8 @@ interface SnapshotFile {
 
 const EMPTY_ALERTS: ParsedLedger = {
   transactions: [],
-  stats: { rows: 0, parsed: 0, skipped: 0, declined: 0, unlabelled: 0 },
+  repeated: [],
+  stats: { rows: 0, parsed: 0, skipped: 0, declined: 0, unlabelled: 0, repeats: 0 },
 };
 
 /** Two tabs can hold the same alert; only the account, day, amount and merchant decide that. */
@@ -56,12 +57,13 @@ function addStats(a: ParseStats, b: ParseStats): ParseStats {
     skipped: a.skipped + b.skipped,
     declined: a.declined + b.declined,
     unlabelled: a.unlabelled + b.unlabelled,
+    repeats: a.repeats + b.repeats,
   };
 }
 
 const snapshotFile = snapshot as SnapshotFile;
 
-export type SpendLedger = MergedLedger & { stats: ParseStats };
+export type SpendLedger = MergedLedger & { stats: ParseStats; repeated: RepeatedRow[] };
 
 export interface SpendState {
   ledger: SpendLedger;
@@ -138,7 +140,11 @@ export function useSpend(): SpendState {
     const ledgerKeys = new Set(sheet.transactions.map(txnSignature));
     const alertRows = alerts.transactions.filter((txn) => !ledgerKeys.has(txnSignature(txn)));
     const merged = combine(base, [...sheet.transactions, ...alertRows], captures, aliases, cashSpends);
-    return { ...merged, stats: addStats(sheet.stats, alerts.stats) };
+    return {
+      ...merged,
+      stats: addStats(sheet.stats, alerts.stats),
+      repeated: [...sheet.repeated, ...alerts.repeated],
+    };
   }, [aliases, sheet, alerts, captures, cashSpends]);
 
   const refresh = useCallback(async () => {
@@ -196,7 +202,7 @@ export function useSpend(): SpendState {
       });
       logInfo(
         `Synced ${parsed.transactions.length} ledger rows + ${alertsCount} alert rows`,
-        `${parsed.stats.declined} declined · ${parsed.stats.skipped} ledger rows skipped`,
+        `${parsed.stats.declined} declined · ${parsed.stats.skipped} ledger rows skipped${parsed.stats.repeats ? ` · ${parsed.stats.repeats} repeated rows counted once` : ''}`,
       );
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);

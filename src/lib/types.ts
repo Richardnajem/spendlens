@@ -61,11 +61,21 @@ export interface ParseStats {
   skipped: number;
   declined: number;
   unlabelled: number;
+  /** Rows that repeated an earlier one exactly (same day, minute and amount) and were counted once. */
+  repeats: number;
+}
+
+/** A sheet row that repeated an earlier one exactly, kept so Review can show it. */
+export interface RepeatedRow {
+  /** The tab it came from, as the sheet names it. */
+  tab: string;
+  txn: Txn;
 }
 
 export interface ParsedLedger {
   transactions: Txn[];
   stats: ParseStats;
+  repeated: RepeatedRow[];
 }
 
 export interface SheetConfig {

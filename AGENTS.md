@@ -131,6 +131,14 @@ accuracy ever matters more than keeping the photos at home.
   category until assigned; the assignment applies to every past and future row.
 - **Repeats are kept.** Two identical statement rows stay two rows and are shown
   in Review — only a person can decide a repeat was an error.
+- **A sheet row that repeats itself is one payment, and the count is shown.** The
+  ledger tab and the Gmail `New_Spends` tab can both carry the same line twice
+  (the Apps Script re-reads a page of mail after a restart). A row whose day,
+  time to the minute, amount and merchant all match an earlier row is **one card
+  event**, so it is counted once and reported — Settings ▸ Sheet shows the
+  “Repeated rows” count and the sync log names it. A row with no time is never
+  collapsed: two same-priced coffees on one day stay two rows. See
+  `paymentSignature` in `src/lib/parse.ts`.
 - **OCR proposes, the user confirms.** The receipt reader (tesseract.js, English) lists every line it extracted with an editable name, quantity and price, prints the text it read, and flags a receipt whose lines do not add up to its printed total. Nothing OCR'd reaches the totals until a person ticks it and presses Add.
 - **The photo is enhanced, never edited.** Before reading, the reader makes an in-memory copy: enlarged when it is small, grey, and stretched to full contrast (the till-roll case). The reader is told the page is one column of lines (PSM 4) and to keep word spacing; if that read finds nothing priced or its lines do not add up, the untouched photo is read once more in the other layout and the better single read is kept — the two are never blended. The sheet says which engine ran, how many passes, and what was done to the photo.
 - **Only a cash receipt is spending.** A card receipt adds price observations only, because the statement already carries that payment; adding it again would count it twice. A receipt the user says was paid in cash adds **one** row for the receipt's confirmed total (`spendlens:cash-spends`, origin `receipt`, shown as “cash”), dated the receipt's own day or — when it printed none, and saying so — the day it was added. It is never matched against a statement, and Activity can remove it. It reads the common till shapes — price on the right, quantity-first, till columns (item / qty / unit / total), unit-and-total, the price on the line under the name, Arabic-Indic digits, currency words, decimal commas, discounts — and a receipt printed with no decimal points is read in a fallback pass that says so on screen.

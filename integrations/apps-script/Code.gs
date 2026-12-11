@@ -63,20 +63,46 @@ function doPost(e) {
   }
 }
 
-/** Rows arrive as { date: "YYYY-MM-DD HH:MM", source, amount, note }. */
+/**
+ * Rows arrive as { date: "YYYY-MM-DD HH:MM", source, amount, note }. A row the
+ * tab already holds (same date, source and amount, as displayed) is not written
+ * again — pressing “Send captures” twice used to append the batch twice.
+ */
 function appendRows(rows) {
   const sheet = SpreadsheetApp.getActive().getSheetByName(LEDGER_SHEET);
   if (!sheet) return json({ ok: false, error: 'No tab named "' + LEDGER_SHEET + '".' });
-  if (!rows.length) return json({ ok: true, appended: 0 });
+  if (!rows.length) return json({ ok: true, appended: 0, skipped: 0 });
 
-  const values = rows.map(function (row) {
-    return [row.date || '', row.source || '', row.amount === 0 ? 0 : Number(row.amount), row.note || ''];
+  const held = sheet.getLastRow() > 1 ? sheet.getRange(2, 1, sheet.getLastRow() - 1, 3).getDisplayValues() : [];
+  const seen = {};
+  held.forEach(function (row) {
+    seen[rowKey(row[0], row[1], row[2])] = true;
   });
+
+  const values = [];
+  let skipped = 0;
+  rows.forEach(function (row) {
+    const cells = [row.date || '', row.source || '', row.amount === 0 ? 0 : Number(row.amount), row.note || ''];
+    const key = rowKey(String(cells[0]), String(cells[1]), String(cells[2]));
+    if (seen[key]) {
+      skipped += 1;
+      return;
+    }
+    seen[key] = true;
+    values.push(cells);
+  });
+
+  if (!values.length) return json({ ok: true, appended: 0, skipped: skipped });
 
   // Newest first, like the rest of the tab: insert right under the header.
   sheet.insertRowsAfter(1, values.length);
   sheet.getRange(2, 1, values.length, 4).setValues(values);
-  return json({ ok: true, appended: values.length });
+  return json({ ok: true, appended: values.length, skipped: skipped });
+}
+
+/** What makes two ledger rows the same payment, as the tab displays them. */
+function rowKey(date, source, amount) {
+  return String(date).trim() + '|' + String(source).trim() + '|' + String(amount).trim();
 }
 
 /**

@@ -143,7 +143,7 @@ export function Review({
         title="Possible duplicates"
         hint="Same merchant and amount twice, or a purchase with its refund. Nothing is removed automatically."
       >
-        {duplicates.length === 0 && repeats.length === 0 ? (
+        {duplicates.length === 0 && repeats.length === 0 && ledger.repeated.length === 0 ? (
           <p className="text-[12.5px] text-white/40">Nothing looks doubled.</p>
         ) : (
           <ul className="divide-y divide-white/5">
@@ -167,6 +167,18 @@ export function Review({
                 <span className="chip border-white/10 text-[10px]">{txn.repeat}× on the statement</span>
                 <span className="truncate text-[12.5px] text-white/75">{txn.merchant}</span>
                 <span className="tnum ml-auto text-[12px] text-white/55">{money(txn.amount, currency)}</span>
+              </li>
+            ))}
+            {ledger.repeated.map((row) => (
+              <li key={`sheet-repeat-${row.txn.id}`} className="flex items-center gap-2 py-2">
+                <span className="chip border-white/10 text-[10px] whitespace-nowrap">repeated row</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[12.5px] text-white/75">{row.txn.merchant}</span>
+                  <span className="block truncate text-[10.5px] text-white/35">
+                    {dayLabel(row.txn.day)} {row.txn.time} · {row.tab} · counted once
+                  </span>
+                </span>
+                <span className="tnum shrink-0 text-[12px] text-white/55">{money(row.txn.amount, currency)}</span>
               </li>
             ))}
           </ul>

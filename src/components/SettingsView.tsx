@@ -585,6 +585,7 @@ export function SettingsView({
           <Fact label="Parsed" value={String(ledger.stats.parsed)} />
           <Fact label="Declined" value={String(ledger.stats.declined)} />
           <Fact label="No merchant" value={String(ledger.stats.unlabelled)} />
+          <Fact label="Repeated rows" value={String(ledger.stats.repeats)} />
         </dl>
       </Card>
 
