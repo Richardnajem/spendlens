@@ -491,6 +491,13 @@ textarea {
   transition: border-color 0.16s ease, box-shadow 0.16s ease;
 }
 
+/* A search field with an icon inside it. `.field` sets the padding itself, which
+   wins over a `pl-*` utility class, so the room for the icon is set here —
+   without it the magnifier sat on top of the placeholder text. */
+.field-search {
+  padding-left: 2.25rem;
+}
+
 .field::placeholder {
   color: rgba(233, 237, 247, 0.32);
 }

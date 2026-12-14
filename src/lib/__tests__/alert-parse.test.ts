@@ -92,4 +92,20 @@ describe('the ledger tab', () => {
     expect(parsed.transactions).toHaveLength(2);
     expect(parsed.stats.repeats).toBe(0);
   });
+
+  it('counts every row of a tab that has no heading row', () => {
+    const parsed = parseLedger(
+      ['"4/22/2026","amazon","500"', '"4/23/2026","carrefour","80"'].join('\n'),
+    );
+    expect(parsed.transactions).toHaveLength(2);
+    expect(parsed.stats.rows).toBe(2);
+  });
+
+  it('does not subtract a malformed first data row as if it were a heading', () => {
+    const parsed = parseLedger(
+      ['not a date,shop,10', '"4/22/2026","amazon","500"'].join('\n'),
+    );
+    expect(parsed.stats.rows).toBe(2);
+    expect(parsed.stats.skipped).toBe(1);
+  });
 });

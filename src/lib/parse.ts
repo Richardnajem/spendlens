@@ -116,6 +116,20 @@ function pad(n: number): string {
 }
 
 /**
+ * The tab may or may not carry a heading row. Only a first row whose first cell
+ * is the word "Date" is a heading; a headerless tab keeps every row in the
+ * count, and a malformed first data row is still a row (and is counted as
+ * skipped), never subtracted as if it were a heading.
+ */
+function dataRowCount(rows: string[][], hasHeading: boolean): number {
+  return Math.max(0, rows.length - (hasHeading ? 1 : 0));
+}
+
+function startsWithDateHeading(row: string[] | undefined): boolean {
+  return /^date\b/i.test((row?.[0] ?? '').trim());
+}
+
+/**
  * Reads the ledger tab. Column order is Date · Source · Amount; the remaining
  * columns are labels and a running total, not data. The heading row and any row
  * that is not a dated amount is skipped and counted — never silently dropped.
@@ -126,6 +140,7 @@ export function parseLedger(csv: string): ParsedLedger {
   const transactions: Txn[] = [];
   const repeated: RepeatedRow[] = [];
   const seen = new Set<string>();
+  const hasHeading = startsWithDateHeading(rows[0]);
   let skipped = 0;
   let declined = 0;
   let unlabelled = 0;
@@ -134,7 +149,9 @@ export function parseLedger(csv: string): ParsedLedger {
     const dateCell = (cells[0] ?? '').trim();
     const match = DATE_RE.exec(dateCell);
     if (!match) {
-      if (index > 0) skipped += 1;
+      // The heading is not a row. A malformed first row in a headerless tab is
+      // a row, and it is counted as skipped rather than silently dropped.
+      if (!(hasHeading && index === 0)) skipped += 1;
       return;
     }
 
@@ -190,7 +207,7 @@ export function parseLedger(csv: string): ParsedLedger {
     transactions,
     repeated,
     stats: {
-      rows: Math.max(0, rows.length - 1),
+      rows: dataRowCount(rows, hasHeading),
       parsed: transactions.length,
       skipped,
       declined,
@@ -260,6 +277,7 @@ export function parseSpendsTab(csv: string): ParsedLedger {
   const transactions: Txn[] = [];
   const repeated: RepeatedRow[] = [];
   const seen = new Set<string>();
+  const hasHeading = startsWithDateHeading(rows[0]);
   let skipped = 0;
   let declined = 0;
   let unlabelled = 0;
@@ -268,7 +286,7 @@ export function parseSpendsTab(csv: string): ParsedLedger {
     const dateCell = (cells[0] ?? '').trim();
     const parsedDate = parseAlertDay(dateCell);
     if (!parsedDate) {
-      if (index > 0) skipped += 1;
+      if (!(hasHeading && index === 0)) skipped += 1;
       return;
     }
 
@@ -329,7 +347,7 @@ export function parseSpendsTab(csv: string): ParsedLedger {
     transactions,
     repeated,
     stats: {
-      rows: Math.max(0, rows.length - 1),
+      rows: dataRowCount(rows, hasHeading),
       parsed: transactions.length,
       skipped,
       declined,

@@ -194,7 +194,7 @@ node tmp/pin-audit.mjs           # long-press pin → Pinned → survives reload
 node tmp/pin-settings-audit.mjs  # Settings reorder/unpin/re-pin, then a Breakdown pin
 ```
 
-`npm run build` runs `scripts/copy-ocr.mjs` first (`prebuild`): it copies the tesseract worker, three wasm core variants and `eng.traineddata` from the installed packages and the model beside the project into `public/ocr/` (~24 MB), which is git-ignored. That is what makes receipt reading work offline; without those files the app falls back to the tesseract.js CDN and says which engine ran. `npm test` runs the vitest suite over the money maths (receipt parsing across layouts, median/price history, pack sizes, shop comparisons and swings, basket cheapest total, budget pacing, receipt matching) — 55 tests.
+`npm run build` runs `scripts/copy-ocr.mjs` first (`prebuild`): it copies the tesseract worker, three wasm core variants and `eng.traineddata` from the installed packages and the model beside the project into `public/ocr/` (~24 MB), which is git-ignored. That is what makes receipt reading work offline; without those files the app falls back to the tesseract.js CDN and says which engine ran. `npm test` runs the vitest suite over the money maths (receipt parsing across layouts, median/price history, pack sizes, shop comparisons and swings, basket cheapest total, budget pacing, receipt matching) — 61 tests.
 
 ### Updating from inside the app (Android)
 

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { App as NativeApp } from '@capacitor/app';
 import { ApkUpdater, canInstallApk, installPermission } from './apk';
-import { checkForUpdates, type UpdateResult } from './updates';
+import { checkForUpdates, compareVersions, type UpdateResult } from './updates';
 import { error as logError, info as logInfo } from './logger';
 
 /**
@@ -69,7 +69,17 @@ function writeLast(result: UpdateResult): void {
 export function useUpdates(options: { enabled: boolean; token: string; current: string }): UpdatesController {
   const { enabled, token, current } = options;
 
-  const [update, setUpdate] = useState<UpdateResult | null>(() => readLast());
+  // A stored answer about the build that is already installed is history, not
+  // news: right after an update the banner must not say that the version you
+  // just installed "is out" during the seconds before the first check answers.
+  const [update, setUpdate] = useState<UpdateResult | null>(() => {
+    const last = readLast();
+    if (!last) return null;
+    if (last.latest && compareVersions(last.latest, current) <= 0) {
+      return { ...last, status: 'current', message: `This build (${current}) is the newest published release.` };
+    }
+    return last;
+  });
   const [checking, setChecking] = useState(false);
   const [installing, setInstalling] = useState(false);
   const [installPct, setInstallPct] = useState<number | null>(null);
@@ -195,6 +205,13 @@ export function useUpdates(options: { enabled: boolean; token: string; current: 
         fileName: update.apkName ?? `SpendLens-${update.latest}-debug.apk`,
       });
       logInfo('Update downloaded', `${result.fileName} · ${(result.bytes / 1_000_000).toFixed(1)} MB`);
+      // Android can replace the app without stopping this process, so waiting out
+      // the hour before the next foreground check would leave the banner on the
+      // build that is already gone. Ask again as soon as the app is back.
+      lastChecked.current = 0;
+      window.setTimeout(() => {
+        if (enabledRef.current) void check(true);
+      }, 30_000);
       return 'Downloaded — confirm the install in the Android dialog that just opened.';
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
@@ -205,7 +222,7 @@ export function useUpdates(options: { enabled: boolean; token: string; current: 
       setInstalling(false);
       setInstallPct(null);
     }
-  }, [update]);
+  }, [update, check]);
 
   const bannerVisible = Boolean(
     update && update.status === 'available' && update.latest && dismissed !== update.latest,

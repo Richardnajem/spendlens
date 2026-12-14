@@ -389,7 +389,6 @@ export function basketCheapest(
     usual += unit * line.qty;
     if (line.price === null && item?.cheapest) {
       cheapest += item.cheapest.price * line.qty;
-      if (!item.cheapest.store) withoutShop.push(line.name);
     } else {
       cheapest += unit * line.qty;
       if (!item) withoutShop.push(line.name);

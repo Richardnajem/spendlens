@@ -150,7 +150,7 @@ export function Activity({
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder="Merchant, or 2026-05…"
-              className="field pl-9"
+              className="field field-search"
               type="search"
             />
           </label>

@@ -846,7 +846,7 @@ export function PricingView({
           <label className="relative block">
             <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-white/30" />
             <input
-              className="field pl-9"
+              className="field field-search"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder="Item, shop or category…"
