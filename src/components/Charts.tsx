@@ -29,10 +29,12 @@ export function Sparkline({
 
   return (
     <div className="relative w-full" style={{ height }}>
+      {/* The line stops above the date strip: with the two sharing the box the
+          first and last date sat on top of the line itself. */}
       <svg
         viewBox="0 0 100 30"
         preserveAspectRatio="none"
-        className="h-full w-full"
+        className="absolute inset-x-0 top-0 h-[calc(100%-14px)] w-full"
         role="img"
         aria-label="Daily spending trend"
       >
