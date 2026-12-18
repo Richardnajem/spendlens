@@ -62,8 +62,6 @@ export interface PricingState {
   tab: string;
   loading: boolean;
   refresh: () => Promise<void>;
-  /** Receipt lines kept on this device, included in `items`. */
-  receiptCount: number;
 }
 
 const EMPTY_STATS: PriceStats = { rows: 0, used: 0, skipped: 0, items: 0 };
@@ -120,8 +118,6 @@ export function usePricing(
     [observations, extras, overrides],
   );
 
-  const receiptCount = extras.length;
-
   return {
     items,
     stats: stats ? { ...stats, items: items.length } : items.length ? { ...EMPTY_STATS, items: items.length } : null,
@@ -131,6 +127,5 @@ export function usePricing(
     tab: PRICING_TAB,
     loading,
     refresh,
-    receiptCount,
   };
 }
