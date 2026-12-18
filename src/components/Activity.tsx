@@ -273,7 +273,7 @@ export function Activity({
                                 </span>
                               )}
                               <span className="chip shrink-0 border-white/8 text-[9.5px] text-white/30">
-                                {ORIGIN_LABEL[txn.origin]}
+                                {txn.manual ? 'manual' : ORIGIN_LABEL[txn.origin]}
                               </span>
                             </p>
                             <button

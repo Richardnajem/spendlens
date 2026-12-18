@@ -677,8 +677,8 @@ export default function App() {
                       type="button"
                       onClick={() => setCaptureOpen(true)}
                       className="btn px-2.5 py-2"
-                      aria-label="Capture a bank alert"
-                      title="Capture a bank alert"
+                      aria-label="Add a transaction"
+                      title="Add a transaction (type it in or paste a bank alert)"
                     >
                       <Camera size={15} />
                     </button>
@@ -944,8 +944,8 @@ export default function App() {
         }))}
         actions={[
           {
-            label: 'Capture a bank alert',
-            hint: 'Paste the SMS and add it to this device',
+            label: 'Add a transaction',
+            hint: 'Type it in (debit transfer) or paste the bank alert',
             icon: Camera,
             onSelect: () => setCaptureOpen(true),
           },

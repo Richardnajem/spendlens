@@ -57,6 +57,7 @@ export function fromCapture(capture: CapturedTxn): Txn {
     declined: capture.declined,
     kind: capture.kind,
     origin: 'capture',
+    ...(capture.manual ? { manual: true } : {}),
   };
 }
 

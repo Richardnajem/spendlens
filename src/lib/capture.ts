@@ -8,6 +8,8 @@ export interface CaptureDraft {
   kind: TxnKind;
   declined: boolean;
   text: string;
+  /** Typed in by hand (debit card / bank transfer), not read from an alert. */
+  manual?: boolean;
 }
 
 const MONTHS: Record<string, number> = {
@@ -125,5 +127,25 @@ export function captureFromDraft(draft: CaptureDraft): CapturedTxn {
     amount: draft.amount,
     kind: draft.kind,
     declined: draft.declined,
+    ...(draft.manual ? { manual: true } : {}),
+  };
+}
+
+/** A hand-typed row (for example a debit-card transfer to a store). */
+export function manualDraft(input: {
+  merchant: string;
+  amount: number;
+  day: string;
+  kind: TxnKind;
+}): CaptureDraft {
+  return {
+    day: input.day,
+    time: null,
+    merchant: input.merchant.trim(),
+    amount: input.amount,
+    kind: input.kind,
+    declined: false,
+    text: 'Manual entry',
+    manual: true,
   };
 }

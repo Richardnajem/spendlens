@@ -53,6 +53,8 @@ export interface Txn {
   repeat?: number;
   /** A sheet row inside a statement period that the statement does not show. */
   unmatched?: boolean;
+  /** Typed in by hand (debit card / bank transfer), not read from an alert. */
+  manual?: boolean;
 }
 
 export interface ParseStats {
@@ -115,6 +117,8 @@ export interface CapturedTxn {
   amount: number;
   kind: TxnKind;
   declined: boolean;
+  /** Typed in by hand (debit card / bank transfer), not read from an alert. */
+  manual?: boolean;
 }
 
 /**

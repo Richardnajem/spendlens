@@ -292,7 +292,7 @@ export function Review({
 
       <Card
         title={`Captures (${captures.length})`}
-        hint="Rows you added by hand from an alert. They count as spending until a statement proves otherwise."
+        hint="Rows you added by hand or from an alert. They count as spending until a statement proves otherwise."
         action={
           <div className="flex gap-2">
             {canPush && captures.length > 0 && (
@@ -308,7 +308,7 @@ export function Review({
         }
       >
         {captures.length === 0 ? (
-          <Empty>Nothing captured yet. Paste a bank SMS or email with “Capture”.</Empty>
+          <Empty>Nothing added yet. Type a transaction in or paste a bank SMS with “Add”.</Empty>
         ) : (
           <ul className="divide-y divide-white/5">
             {captures.map((capture) => (
@@ -318,6 +318,7 @@ export function Review({
                   <span className="block truncate text-[12.5px] text-white/80">{capture.merchant}</span>
                   <span className="block text-[10.5px] text-white/30">
                     {dayLabel(capture.day)} · {capture.kind}
+                    {capture.manual ? ' · manual' : ''}
                     {capture.declined ? ' · declined' : ''} · saved {relativeTime(capture.createdAt)}
                   </span>
                 </span>
