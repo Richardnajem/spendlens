@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { App as NativeApp } from '@capacitor/app';
 import {
@@ -25,7 +25,6 @@ import { findSubscriptions } from './lib/subscriptions';
 import { categoryOf } from './lib/parse';
 import { CATEGORIES } from './lib/catalog';
 import { cachedPriceItems } from './lib/usePricing';
-import { SearchPalette } from './components/SearchPalette';
 import { compact, monthLabel, relativeTime } from './lib/format';
 import { error as logError, errorCount, info as logInfo, subscribeLogs } from './lib/logger';
 import { appendPrices, appendTransactions } from './lib/proxy';
@@ -36,11 +35,6 @@ import type { CashSpend, CategoryId, Settings } from './lib/types';
 import { Overview } from './components/Overview';
 import { Breakdown } from './components/Breakdown';
 import { Activity } from './components/Activity';
-import { Review } from './components/Review';
-import { MonthlySheet } from './components/MonthlySheet';
-import { PricingView } from './components/PricingView';
-import { PlanView } from './components/PlanView';
-import { LockScreen } from './components/LockScreen';
 import {
   hashPin,
   loadItemCategories,
@@ -59,17 +53,26 @@ import {
   type StoredReceiptEntry,
   type WatchEntry,
 } from './lib/storage';
-import { ReportView } from './components/ReportView';
-import { CaptureSheet } from './components/CaptureSheet';
-import { SettingsView } from './components/SettingsView';
-import { CategoryMenu, type MerchantTarget } from './components/CategoryMenu';
-import { LogsDrawer } from './components/LogsDrawer';
-import { MobileMore } from './components/MobileMore';
+import type { MerchantTarget } from './components/CategoryMenu';
 import { Pill } from './components/ui';
 import { PeriodMenu } from './components/PeriodMenu';
 import { UpdateBanner } from './components/UpdateBanner';
 import { useUpdates } from './lib/useUpdates';
 import { tapFeedback } from './lib/haptics';
+
+/** Screens and sheets open on demand: only Overview, Breakdown and Activity load at start. */
+const MonthlySheet = lazy(() => import('./components/MonthlySheet').then((m) => ({ default: m.MonthlySheet })));
+const Review = lazy(() => import('./components/Review').then((m) => ({ default: m.Review })));
+const PricingView = lazy(() => import('./components/PricingView').then((m) => ({ default: m.PricingView })));
+const PlanView = lazy(() => import('./components/PlanView').then((m) => ({ default: m.PlanView })));
+const SettingsView = lazy(() => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })));
+const ReportView = lazy(() => import('./components/ReportView').then((m) => ({ default: m.ReportView })));
+const CaptureSheet = lazy(() => import('./components/CaptureSheet').then((m) => ({ default: m.CaptureSheet })));
+const LockScreen = lazy(() => import('./components/LockScreen').then((m) => ({ default: m.LockScreen })));
+const SearchPalette = lazy(() => import('./components/SearchPalette').then((m) => ({ default: m.SearchPalette })));
+const LogsDrawer = lazy(() => import('./components/LogsDrawer').then((m) => ({ default: m.LogsDrawer })));
+const CategoryMenu = lazy(() => import('./components/CategoryMenu').then((m) => ({ default: m.CategoryMenu })));
+const MobileMore = lazy(() => import('./components/MobileMore').then((m) => ({ default: m.MobileMore })));
 
 const NAV = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -543,17 +546,19 @@ export default function App() {
 
   if (lock && !unlocked) {
     return (
-      <LockScreen
-        onUnlock={() => {
-          try {
-            sessionStorage.setItem('spendlens:unlocked', '1');
-          } catch {
-            /* the PIN was right; the session flag is only a convenience */
-          }
-          setUnlocked(true);
-        }}
-        onForgot={removePin}
-      />
+      <Suspense fallback={null}>
+        <LockScreen
+          onUnlock={() => {
+            try {
+              sessionStorage.setItem('spendlens:unlocked', '1');
+            } catch {
+              /* the PIN was right; the session flag is only a convenience */
+            }
+            setUnlocked(true);
+          }}
+          onForgot={removePin}
+        />
+      </Suspense>
     );
   }
 
@@ -786,7 +791,7 @@ export default function App() {
               />
             )}
             {view === 'months' && (
-              <MonthlySheet
+              <Suspense fallback={null}><MonthlySheet
                 transactions={ledger.transactions}
                 overrides={overrides}
                 rules={rules}
@@ -797,7 +802,7 @@ export default function App() {
                   setMonth(picked);
                   setView('overview');
                 }}
-              />
+              /></Suspense>
             )}
             {view === 'breakdown' && (
               <Breakdown
@@ -829,7 +834,7 @@ export default function App() {
               />
             )}
             {view === 'review' && (
-              <Review
+              <Suspense fallback={null}><Review
                 ledger={ledger}
                 analysis={analysis}
                 currency={settings.currency}
@@ -840,10 +845,10 @@ export default function App() {
                 onPushCaptures={() => void pushCaptures()}
                 canPush={Boolean(settings.proxyUrl)}
                 onCategoriseMany={categoriseMany}
-              />
+              /></Suspense>
             )}
             {view === 'pricing' && (
-              <PricingView
+              <Suspense fallback={null}><PricingView
                 sheetId={settings.sheetId}
                 currency={settings.currency}
                 lines={pricingLines}
@@ -863,10 +868,10 @@ export default function App() {
                 openReceipt={receiptPrompt}
                 focusKey={pricingFocus}
                 onFocusHandled={() => setPricingFocus(null)}
-              />
+              /></Suspense>
             )}
             {view === 'plan' && (
-              <PlanView
+              <Suspense fallback={null}><PlanView
                 ledger={ledger}
                 overrides={overrides}
                 rules={rules}
@@ -874,10 +879,10 @@ export default function App() {
                 currency={settings.currency}
                 month={month}
                 onUpdate={spend.updateSettings}
-              />
+              /></Suspense>
             )}
             {view === 'settings' && (
-              <SettingsView
+              <Suspense fallback={null}><SettingsView
                 spend={spend}
                 onOpenLogs={() => setLogsOpen(true)}
                 logsVersion={logsVersion}
@@ -886,7 +891,7 @@ export default function App() {
                 onSetPin={setPin}
                 onRemovePin={removePin}
                 updates={updates}
-              />
+              /></Suspense>
             )}
           </main>
 
@@ -933,7 +938,7 @@ export default function App() {
         </button>
       </nav>
 
-      <MobileMore
+      <Suspense fallback={null}><MobileMore
         open={moreOpen}
         onPick={(id) => setView(id as View)}
         onClose={() => setMoreOpen(false)}
@@ -965,10 +970,10 @@ export default function App() {
             badge: errors || undefined,
           },
         ]}
-      />
+      /></Suspense>
 
       {catTarget && (
-        <CategoryMenu
+        <Suspense fallback={null}><CategoryMenu
           target={catTarget}
           currency={settings.currency}
           onPick={(category) => {
@@ -980,10 +985,10 @@ export default function App() {
             setCatTarget(null);
           }}
           onClose={() => setCatTarget(null)}
-        />
+        /></Suspense>
       )}
 
-      <SearchPalette
+      <Suspense fallback={null}><SearchPalette
         open={searchOpen}
         onClose={() => setSearchOpen(false)}
         items={searchItems}
@@ -1001,29 +1006,29 @@ export default function App() {
           setView('overview');
         }}
         onPickCategory={openCategory}
-      />
+      /></Suspense>
 
-      {logsOpen && <LogsDrawer onClose={() => setLogsOpen(false)} />}
+      {logsOpen && <Suspense fallback={null}><LogsDrawer onClose={() => setLogsOpen(false)} /></Suspense>}
 
       {captureOpen && (
-        <CaptureSheet
+        <Suspense fallback={null}><CaptureSheet
           currency={settings.currency}
           onAdd={(draft) => {
             spend.addCapture(draft);
           }}
           onClose={() => setCaptureOpen(false)}
-        />
+        /></Suspense>
       )}
 
       {reportOpen && (
-        <ReportView
+        <Suspense fallback={null}><ReportView
           analysis={analysis}
           budget={budget}
           subscriptions={subscriptions}
           currency={settings.currency}
           statementCount={ledger.statements.length}
           onClose={() => setReportOpen(false)}
-        />
+        /></Suspense>
       )}
     </div>
   );
