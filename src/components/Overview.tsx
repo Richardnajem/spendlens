@@ -26,6 +26,8 @@ interface Props {
   receiptStats: { lines: number; unsent: number };
   /** Pinned widget ids, in the order they were pinned; stored in settings. */
   pinned: string[];
+  /** Widget ids the user switched off in Settings. */
+  hidden: string[];
   onTogglePin: (id: string) => void;
   onMerchant: (key: string) => void;
   onCategory: (id: CategoryId) => void;
@@ -45,6 +47,7 @@ export function Overview({
   statementSummary,
   receiptStats,
   pinned,
+  hidden,
   onTogglePin,
   onMerchant,
   onCategory,
@@ -84,6 +87,7 @@ export function Overview({
   const uncategorisedValue = analysis.uncategorised.reduce((sum, merchant) => sum + merchant.total, 0);
   const frequent = analysis.merchants.slice().sort((a, b) => b.count - a.count)[0];
   const pinnedSet = new Set(pinned);
+  const hiddenSet = new Set(hidden);
 
   const blocks: Record<string, ReactNode> = {
     total: (
@@ -306,7 +310,7 @@ export function Overview({
       <Card
         title="Money in and out"
         className="h-full"
-        hint="Refunds are money back; card payments settle the bill, they are not income."
+        hint="Refunds are money back; card payments settle the bill; transfers to people or wallets are kept apart, not counted as spending."
         delay={80}
       >
         <div className="grid grid-cols-2 gap-3">
@@ -327,6 +331,13 @@ export function Overview({
           <div>
             <p className="text-[10px] uppercase tracking-[0.12em] text-white/35">Card payments</p>
             <p className="tnum mt-1 text-[15px] font-semibold text-white/50">{moneyInt(analysis.paymentTotal, currency)}</p>
+          </div>
+          <div>
+            <p className="text-[10px] uppercase tracking-[0.12em] text-white/35">Transfers out</p>
+            <p className="tnum mt-1 text-[15px] font-semibold text-sky-200/80">{moneyInt(analysis.transferTotal, currency)}</p>
+            <p className="mt-0.5 text-[10px] text-white/30">
+              {analysis.transferCount} transfer{analysis.transferCount === 1 ? '' : 's'} · not spending
+            </p>
           </div>
         </div>
 
@@ -564,7 +575,7 @@ export function Overview({
 
   /** A row of the default layout, minus whatever has been pinned out of it. */
   function row(ids: string[], columns: string) {
-    const shown = ids.filter((id) => blocks[id] && !pinnedSet.has(id));
+    const shown = ids.filter((id) => blocks[id] && !pinnedSet.has(id) && !hiddenSet.has(id));
     if (shown.length === 0) return null;
     return (
       <div className={shown.length > 1 ? columns : ''}>
@@ -585,7 +596,7 @@ export function Overview({
     );
   }
 
-  const pinnedWidgets = pinned.filter((id) => blocks[id]);
+  const pinnedWidgets = pinned.filter((id) => blocks[id] && !hiddenSet.has(id));
 
   return (
     <div className="space-y-4 sm:space-y-5">

@@ -1,6 +1,6 @@
 import statementsFile from '../data/statements.json';
 import type { CapturedTxn, CashSpend, StatementMeta, StatementTxn, Txn } from './types';
-import { isoDay, merchantKey, merchantName } from './parse';
+import { isoDay, isTransferText, merchantKey, merchantName } from './parse';
 
 interface StatementsFile {
   generatedAt: string;
@@ -16,10 +16,11 @@ const PAYMENT_RE = /PAYMENT RECEIVED|TRANSFER PAYMENT|PAYMENT THANK|THANK YOU|DI
 /** The bank's own charges — narrow, so a merchant called "Insurance" stays a purchase. */
 const FEE_RE = /\bVAT ON (INSURANCE|FEE|CHARGE)|ANNUAL FEE|CARD FEE|LATE FEE|INTEREST CHARGE|CASH ADVANCE FEE|FOREIGN TRANSACTION FEE|MEMBERSHIP FEE\b/i;
 
-export function classifyStatementRow(txn: StatementTxn): 'purchase' | 'fee' | 'refund' | 'payment' {
+export function classifyStatementRow(txn: StatementTxn): 'purchase' | 'fee' | 'refund' | 'payment' | 'transfer' {
   if (txn.direction === 'credit') {
     return PAYMENT_RE.test(txn.description) ? 'payment' : 'refund';
   }
+  if (isTransferText(txn.description)) return 'transfer';
   return FEE_RE.test(txn.description) ? 'fee' : 'purchase';
 }
 

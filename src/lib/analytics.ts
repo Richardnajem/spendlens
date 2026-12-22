@@ -60,6 +60,10 @@ export interface Analysis {
   refundTotal: number;
   paymentTotal: number;
   paymentCount: number;
+  /** Transfers out to people and wallets: recorded, never counted as spending. */
+  transfers: Txn[];
+  transferTotal: number;
+  transferCount: number;
   net: number;
   firstDay: string | null;
   lastDay: string | null;
@@ -166,11 +170,13 @@ export function analyse(
   const declined = txns.filter((t) => t.declined && inMonth(t));
   const refunds = txns.filter((t) => t.kind === 'refund' && !t.declined && inMonth(t));
   const payments = txns.filter((t) => t.kind === 'payment' && inMonth(t));
+  const transfers = txns.filter((t) => t.kind === 'transfer' && !t.declined && inMonth(t));
 
   const total = counted.reduce((sum, t) => sum + t.amount, 0);
   const declinedTotal = declined.reduce((sum, t) => sum + t.amount, 0);
   const refundTotal = refunds.reduce((sum, t) => sum + t.amount, 0);
   const paymentTotal = payments.reduce((sum, t) => sum + t.amount, 0);
+  const transferTotal = transfers.reduce((sum, t) => sum + t.amount, 0);
 
   const days = new Set(counted.map((t) => t.day));
   const firstDay = counted.length ? counted.reduce((a, t) => (t.day < a ? t.day : a), counted[0].day) : null;
@@ -375,6 +381,11 @@ export function analyse(
       `${declined.length} declined payment${declined.length === 1 ? '' : 's'} (${moneyInt(declinedTotal, currency)}) excluded from the totals — the bank refused ${declined.length === 1 ? 'it' : 'them'}, so no money moved.`,
     );
   }
+  if (transfers.length > 0) {
+    insights.push(
+      `${transfers.length} transfer${transfers.length === 1 ? '' : 's'} out (${moneyInt(transferTotal, currency)}) are recorded separately — a transfer to a person or a wallet is not spending.`,
+    );
+  }
   if (uncategorised.length > 0) {
     const value = uncategorised.reduce((sum, m) => sum + m.total, 0);
     insights.push(
@@ -393,6 +404,9 @@ export function analyse(
     refundTotal,
     paymentTotal,
     paymentCount: payments.length,
+    transfers,
+    transferTotal,
+    transferCount: transfers.length,
     net: total - refundTotal,
     firstDay,
     lastDay,

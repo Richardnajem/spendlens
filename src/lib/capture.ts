@@ -1,3 +1,4 @@
+import { isTransferText } from './parse';
 import type { CapturedTxn, TxnKind } from './types';
 
 export interface CaptureDraft {
@@ -93,7 +94,9 @@ export function parseCapture(text: string, now = new Date()): CaptureDraft | nul
     ? 'refund'
     : /payment received|thank you for your payment/i.test(clean)
       ? 'payment'
-      : 'purchase';
+      : isTransferText(clean)
+        ? 'transfer'
+        : 'purchase';
 
   return {
     day: findDate(clean, now),

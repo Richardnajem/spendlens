@@ -19,6 +19,8 @@ interface Props {
   currency: string;
   /** Breakdown cards pinned with a long press, stored in settings. */
   pinned: string[];
+  /** Breakdown widgets the user switched off in Settings. */
+  hidden: string[];
   onTogglePin: (id: string) => void;
   onMerchant: (key: string) => void;
   onCategory: (id: CategoryId) => void;
@@ -30,6 +32,7 @@ export function Breakdown({
   subscriptions,
   currency,
   pinned,
+  hidden,
   onTogglePin,
   onMerchant,
   onCategory,
@@ -40,6 +43,7 @@ export function Breakdown({
   const categories = analysis.categories.filter((category) => category.total > 0);
   const merchants = showAll ? analysis.merchants : analysis.merchants.slice(0, 14);
   const pinnedSet = new Set(pinned);
+  const hiddenSet = new Set(hidden);
 
   const weekdayBars = WEEKDAY_LABELS.map((label, index) => ({
     label: label.slice(0, 3),
@@ -369,7 +373,7 @@ export function Breakdown({
 
   /** A row of the default layout, minus whatever has been pinned out of it. */
   function row(ids: string[], columns: string) {
-    const shown = ids.filter((id) => blocks[id] && !pinnedSet.has(id));
+    const shown = ids.filter((id) => blocks[id] && !pinnedSet.has(id) && !hiddenSet.has(id));
     if (shown.length === 0) return null;
     return (
       <div className={shown.length > 1 ? columns : ''}>
@@ -390,7 +394,7 @@ export function Breakdown({
     );
   }
 
-  const pinnedWidgets = pinned.filter((id) => blocks[id]);
+  const pinnedWidgets = pinned.filter((id) => blocks[id] && !hiddenSet.has(id));
 
   return (
     <div className="space-y-4 sm:space-y-5">

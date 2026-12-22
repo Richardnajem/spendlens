@@ -10,12 +10,13 @@ import { info as logInfo } from '../lib/logger';
 import { Card, Dot, Empty } from './ui';
 
 type Sort = 'newest' | 'oldest' | 'largest' | 'smallest';
-type KindFilter = 'spent' | 'refund' | 'payment' | 'all';
+type KindFilter = 'spent' | 'refund' | 'payment' | 'transfer' | 'all';
 
 const KIND_LABEL: Record<KindFilter, string> = {
   spent: 'Spending',
   refund: 'Refunds',
   payment: 'Card payments',
+  transfer: 'Transfers',
   all: 'Everything',
 };
 
@@ -60,10 +61,10 @@ export function Activity({
   const [kind, setKind] = useState<KindFilter>('spent');
 
   const all = useMemo(() => {
-    const rows = [...analysis.counted, ...analysis.declined, ...analysis.refunds];
+    const rows = [...analysis.counted, ...analysis.declined, ...analysis.refunds, ...analysis.transfers];
     const seen = new Set<string>();
     return rows.filter((txn) => (seen.has(txn.id) ? false : (seen.add(txn.id), true)));
-  }, [analysis.counted, analysis.declined, analysis.refunds]);
+  }, [analysis.counted, analysis.declined, analysis.refunds, analysis.transfers]);
 
   const merchantName = useMemo(() => {
     if (!merchant) return null;
@@ -76,6 +77,7 @@ export function Activity({
       if (kind === 'spent' && !(txn.kind === 'purchase' || txn.kind === 'fee')) return false;
       if (kind === 'refund' && txn.kind !== 'refund') return false;
       if (kind === 'payment' && txn.kind !== 'payment') return false;
+      if (kind === 'transfer' && txn.kind !== 'transfer') return false;
       if (category !== 'all' && categoryOf(txn, overrides, rules) !== category) return false;
       if (merchant && txn.key !== merchant) return false;
       if (!needle) return true;
@@ -111,6 +113,7 @@ export function Activity({
     .filter((txn) => !txn.declined && (txn.kind === 'purchase' || txn.kind === 'fee'))
     .reduce((sum, txn) => sum + txn.amount, 0);
   const refundTotal = filtered.filter((txn) => txn.kind === 'refund').reduce((sum, txn) => sum + txn.amount, 0);
+  const transferTotal = filtered.filter((txn) => txn.kind === 'transfer' && !txn.declined).reduce((sum, txn) => sum + txn.amount, 0);
 
   function exportCsv() {
     const header = ['Date', 'Time', 'Merchant', `Amount (${currency})`, 'Kind', 'Category', 'Source', 'Declined'];
@@ -229,7 +232,7 @@ export function Activity({
 
       <Card
         title={`${filtered.length} payment${filtered.length === 1 ? '' : 's'}`}
-        hint={`${moneyInt(countedTotal, currency)} spent${refundTotal > 0 ? ` · ${moneyInt(refundTotal, currency)} refunded` : ''}`}
+        hint={`${moneyInt(countedTotal, currency)} spent${refundTotal > 0 ? ` · ${moneyInt(refundTotal, currency)} refunded` : ''}${transferTotal > 0 ? ` · ${moneyInt(transferTotal, currency)} transferred` : ''}`}
       >
         {groups.length === 0 ? (
           <Empty>Nothing matches those filters.</Empty>
@@ -270,6 +273,11 @@ export function Activity({
                               {txn.declined && (
                                 <span className="chip shrink-0 border-rose-400/25 bg-rose-400/10 text-[9.5px] text-rose-200">
                                   declined
+                                </span>
+                              )}
+                              {txn.kind === 'transfer' && (
+                                <span className="chip shrink-0 border-sky-400/25 bg-sky-400/10 text-[9.5px] text-sky-200">
+                                  transfer
                                 </span>
                               )}
                               <span className="chip shrink-0 border-white/8 text-[9.5px] text-white/30">

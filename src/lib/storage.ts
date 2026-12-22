@@ -14,6 +14,8 @@ export const DEFAULT_SETTINGS: Settings = {
   autoUpdate: true,
   pinnedWidgets: [],
   pinnedBreakdown: [],
+  hiddenWidgets: [],
+  hiddenBreakdown: [],
   monthlyIncome: 0,
 };
 
@@ -64,6 +66,12 @@ export function loadSettings(): Settings {
       : [],
     pinnedBreakdown: Array.isArray(merged.pinnedBreakdown)
       ? merged.pinnedBreakdown.filter((id): id is string => typeof id === 'string')
+      : [],
+    hiddenWidgets: Array.isArray(merged.hiddenWidgets)
+      ? merged.hiddenWidgets.filter((id): id is string => typeof id === 'string')
+      : [],
+    hiddenBreakdown: Array.isArray(merged.hiddenBreakdown)
+      ? merged.hiddenBreakdown.filter((id): id is string => typeof id === 'string')
       : [],
     monthlyIncome: Number.isFinite(merged.monthlyIncome) ? Number(merged.monthlyIncome) : 0,
   };

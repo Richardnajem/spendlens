@@ -7,6 +7,7 @@ import { dayLabel, money } from '../lib/format';
 
 const KIND_LABEL: Record<TxnKind, string> = {
   purchase: 'Purchase',
+  transfer: 'Transfer (not spending)',
   refund: 'Refund',
   payment: 'Card payment',
   fee: 'Bank fee',
@@ -273,7 +274,7 @@ export function CaptureSheet({
                   </option>
                 ))}
               </select>
-              <span className="text-[11.5px] text-white/35">Money out is a Purchase. A refund is money back.</span>
+              <span className="text-[11.5px] text-white/35">Money out for goods is a Purchase. A transfer to a person or Careem is a Transfer: kept, not counted as spending. A refund is money back.</span>
             </div>
 
             {added && (

@@ -23,8 +23,8 @@ export interface Category {
   blurb: string;
 }
 
-/** What the row actually is. Only purchases and fees are spending. */
-export type TxnKind = 'purchase' | 'refund' | 'payment' | 'fee';
+/** What the row actually is. Only purchases and fees are spending. A transfer moves money to a person or a wallet; it is recorded but is not spending. */
+export type TxnKind = 'purchase' | 'refund' | 'payment' | 'fee' | 'transfer';
 /** Where the row came from: a parsed statement, the sheet, a capture, or a scanned receipt. */
 export type TxnOrigin = 'statement' | 'sheet' | 'capture' | 'receipt';
 
@@ -102,6 +102,10 @@ export interface Settings extends SheetConfig {
   pinnedWidgets: string[];
   /** Breakdown cards pinned the same way (ids are prefixed `bd-`). */
   pinnedBreakdown: string[];
+  /** Overview widget ids the user switched off. */
+  hiddenWidgets: string[];
+  /** Breakdown widget ids the user switched off. */
+  hiddenBreakdown: string[];
   /** Optional monthly income the user types in; never derived from the data. 0 = not set. */
   monthlyIncome: number;
 }

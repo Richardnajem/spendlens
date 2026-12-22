@@ -5,6 +5,21 @@ import { SPENDS_TAB } from './sheet-config';
 
 const DATE_RE = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/;
 
+/**
+ * A transfer moves money out to a person or a wallet (Careem wallet top-up,
+ * a bank transfer to someone) instead of buying something. It is kept as its
+ * own kind so it is recorded and shown without being counted as spending.
+ * A card bill payment ("TRANSFER PAYMENT RECEIVED") is not matched here.
+ */
+const TRANSFER_RE =
+  /\b(?:TRANSFER(?:RED)?\b.{0,60}?\bTO\b|TRANSFER\s+FROM\b|BANK TRANSFER|IB TRANSFER|MOBILE TRANSFER|FUND TRANSFER|MONEY TRANSFER|WALLET TOP ?UP|TOP ?UP (?:TO|CAREEM)|CAREEM (?:WALLET|TOP ?UP)|CASH BY ?OUT|BALANCE TRANSFER|SENT\s+(?:MONEY\s+)?.{0,40}?\bTO\b|PAYMENT SENT TO)\b/i;
+
+const PAYMENT_TEXT_RE = /PAYMENT RECEIVED|THANK YOU FOR YOUR PAYMENT|PAYMENT THANK/i;
+
+export function isTransferText(text: string): boolean {
+  return TRANSFER_RE.test(String(text || ''));
+}
+
 /** Words that stay uppercase in a merchant name. */
 const ACRONYMS = new Set(['LLC', 'LL', 'FZ', 'FZE', 'FZCO', 'PJSC', 'PSC', 'LLP', 'MKT', 'AUH', 'POS', 'BBC', 'UAE', 'AD', 'K', 'M', 'P', 'B', 'C', 'G', 'VOX']);
 const SMALL_WORDS = new Set(['AND', 'OF', 'THE', 'FOR', 'AT', 'BY']);
@@ -183,7 +198,7 @@ export function parseLedger(csv: string): ParsedLedger {
       key: merchantKey(raw),
       amount,
       declined: isDeclined,
-      kind: 'purchase',
+      kind: PAYMENT_TEXT_RE.test(raw) ? 'payment' : isTransferText(raw) ? 'transfer' : 'purchase',
       origin: 'sheet',
     };
     // The tab can carry the same line twice; it is one payment, and the count is
@@ -322,7 +337,7 @@ export function parseSpendsTab(csv: string): ParsedLedger {
       key: merchantKey(raw),
       amount,
       declined: isDeclined,
-      kind: 'purchase',
+      kind: PAYMENT_TEXT_RE.test(raw) ? 'payment' : isTransferText(raw) ? 'transfer' : 'purchase',
       origin: 'sheet',
     };
     // The Apps Script can append the same alert twice (a restart re-reads the

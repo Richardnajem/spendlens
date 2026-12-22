@@ -23,7 +23,7 @@ import { money, relativeTime } from '../lib/format';
 import { UPDATE_REPO } from '../lib/updates';
 import type { UpdatesController } from '../lib/useUpdates';
 import { Card, Empty } from './ui';
-import { OVERVIEW_WIDGETS } from '../lib/widgets';
+import { BREAKDOWN_WIDGETS, OVERVIEW_WIDGETS } from '../lib/widgets';
 
 const SYNC_OPTIONS = [
   { value: 0, label: 'Manual only' },
@@ -93,6 +93,15 @@ export function SettingsView({
     [next[index], next[target]] = [next[target], next[index]];
     setPinnedWidgets(next);
     setNote(`“${widgetLabel(id)}” is now number ${target + 1} on Overview.`);
+  }
+
+  const hiddenOverview = new Set(settings.hiddenWidgets ?? []);
+  const hiddenBreakdown = new Set(settings.hiddenBreakdown ?? []);
+
+  function toggleHidden(list: 'hiddenWidgets' | 'hiddenBreakdown', id: string, hide: boolean) {
+    const current = settings[list] ?? [];
+    const next = hide ? [...new Set([...current, id])] : current.filter((entry) => entry !== id);
+    updateSettings({ [list]: next } as Partial<typeof settings>);
   }
 
   const recent = logsVersion >= 0 ? getLogs().slice(0, 4) : [];
@@ -870,6 +879,61 @@ export function SettingsView({
             for SpendLens only, then press the update button again.
           </p>
         )}
+      </Card>
+
+      <Card
+        title="Widgets on each screen"
+        hint="Switch any widget on or off. A hidden widget is not drawn on Overview or Breakdown; turn it back on here at any time."
+        action={<span className="chip">Show / hide</span>}
+      >
+        <div className="grid gap-5 sm:grid-cols-2">
+          <div>
+            <p className="text-[10px] uppercase tracking-[0.12em] text-white/30">Overview widgets</p>
+            <ul className="mt-2 space-y-1.5">
+              {OVERVIEW_WIDGETS.map((widget) => {
+                const hidden = hiddenOverview.has(widget.id);
+                return (
+                  <li key={widget.id} className="flex items-center justify-between gap-2 rounded-xl border border-white/8 bg-white/[0.02] px-3 py-2">
+                    <span className={`min-w-0 flex-1 truncate text-[12.5px] ${hidden ? 'text-white/35 line-through' : 'text-white/80'}`}>
+                      {widget.label}
+                    </span>
+                    <button
+                      type="button"
+                      className={`pill shrink-0 ${hidden ? '' : 'pill-active'}`}
+                      onClick={() => toggleHidden('hiddenWidgets', widget.id, !hidden)}
+                      aria-pressed={!hidden}
+                    >
+                      {hidden ? 'Off' : 'On'}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+          <div>
+            <p className="text-[10px] uppercase tracking-[0.12em] text-white/30">Breakdown widgets</p>
+            <ul className="mt-2 space-y-1.5">
+              {BREAKDOWN_WIDGETS.map((widget) => {
+                const hidden = hiddenBreakdown.has(widget.id);
+                return (
+                  <li key={widget.id} className="flex items-center justify-between gap-2 rounded-xl border border-white/8 bg-white/[0.02] px-3 py-2">
+                    <span className={`min-w-0 flex-1 truncate text-[12.5px] ${hidden ? 'text-white/35 line-through' : 'text-white/80'}`}>
+                      {widget.label}
+                    </span>
+                    <button
+                      type="button"
+                      className={`pill shrink-0 ${hidden ? '' : 'pill-active'}`}
+                      onClick={() => toggleHidden('hiddenBreakdown', widget.id, !hidden)}
+                      aria-pressed={!hidden}
+                    >
+                      {hidden ? 'Off' : 'On'}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        </div>
       </Card>
 
       <Card

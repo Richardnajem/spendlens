@@ -775,6 +775,7 @@ export default function App() {
                 statementSummary={statementSummary}
                 receiptStats={{ lines: receipts.length, unsent: unsentReceipts(receipts).length }}
                 pinned={settings.pinnedWidgets ?? []}
+                hidden={settings.hiddenWidgets ?? []}
                 onTogglePin={(id) => togglePinned('pinnedWidgets', id)}
                 onMerchant={openMerchant}
                 onCategory={openCategory}
@@ -804,6 +805,7 @@ export default function App() {
                 subscriptions={subscriptions}
                 currency={settings.currency}
                 pinned={settings.pinnedBreakdown ?? []}
+                hidden={settings.hiddenBreakdown ?? []}
                 onTogglePin={(id) => togglePinned('pinnedBreakdown', id)}
                 onMerchant={openMerchant}
                 onCategory={openCategory}

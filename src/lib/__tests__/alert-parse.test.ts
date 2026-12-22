@@ -69,6 +69,24 @@ describe('the alerts tab (New_Spends)', () => {
   });
 });
 
+describe('transfers are recorded apart from spending', () => {
+  it('marks a transfer to Careem or a person as kind transfer, not purchase', () => {
+    const csv = [
+      'Date,Source / Message,Amount,Status / Notes',
+      '"07/12/2026, 10:00 am","You have transferred AED 100.00 to CAREEM",100,Approved Transfer',
+      '"07/12/2026, 11:00 am","AED 250.00 sent to AHMED ALI",250,Approved Transfer',
+      '"07/12/2026, 12:00 pm","CAREEM QUIK, ABU DHABI ARE",32.5,Approved Payment',
+      '"07/12/2026, 1:00 pm","TRANSFER PAYMENT RECEIVED THANK YOU",500,Approved Payment',
+    ].join('\n');
+    const parsed = parseSpendsTab(csv);
+    const byAmount = new Map(parsed.transactions.map((txn) => [txn.amount, txn]));
+    expect(byAmount.get(100)?.kind).toBe('transfer');
+    expect(byAmount.get(250)?.kind).toBe('transfer');
+    expect(byAmount.get(32.5)?.kind).toBe('purchase');
+    expect(byAmount.get(500)?.kind).toBe('payment');
+  });
+});
+
 describe('the ledger tab', () => {
   const LEDGER = [
     'Date,Source,Amount',
