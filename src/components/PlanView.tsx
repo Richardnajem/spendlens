@@ -6,7 +6,7 @@ import { CATEGORIES, categoryColor } from '../lib/catalog';
 import { money, moneyInt, monthLabel, percent } from '../lib/format';
 import type { SpendLedger } from '../lib/useSpend';
 import type { CategoryId, Settings } from '../lib/types';
-import { Card, Empty } from './ui';
+import { Card, Empty, InfoTip } from './ui';
 
 function thisMonth(): string {
   const now = new Date();
@@ -314,11 +314,10 @@ export function PlanView({
         )}
       </Card>
 
-      <p className="px-1 text-[11px] leading-relaxed text-white/25">
-        <Target size={11} className="mr-1 inline" />
-        Spent is the sum of this month's purchases and fees, statement rows winning over sheet rows where they cover the
-        same day. Income and budgets are your own numbers, stored on this device (and in the profile export) — the app
-        never infers either from the ledger.
+      <p className="flex items-center gap-1.5 px-1 text-[11px] text-white/25">
+        <Target size={11} className="shrink-0" />
+        Your numbers stay on this device.
+        <InfoTip text="Spent is this month's purchases and fees; statement rows win over sheet rows where they cover the same day. Income and budgets are your own numbers, stored on this device and in the profile export. The app never infers either from the ledger." />
       </p>
     </div>
   );

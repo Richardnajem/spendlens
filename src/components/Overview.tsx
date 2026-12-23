@@ -6,7 +6,7 @@ import type { BudgetSummary } from '../lib/budgets';
 import type { CategoryId } from '../lib/types';
 import { CATEGORY_BY_ID } from '../lib/catalog';
 import { dayLabel, money, moneyInt, percent } from '../lib/format';
-import { BigMoney, Card, Delta, Dot, Empty } from './ui';
+import { BigMoney, Card, Delta, Dot, Empty, InfoTip } from './ui';
 import { Bars, Columns, Donut, Sparkline } from './Charts';
 import { PinHeader, PinNotice, Pinnable, usePinNotice } from './Pinnable';
 import { OVERVIEW_WIDGETS, labelsFor } from '../lib/widgets';
@@ -135,12 +135,12 @@ export function Overview({
         </div>
 
         {statementSummary && (
-          <p className="mt-2 text-[10.5px] text-white/30">
+          <p className="mt-2 flex items-center gap-1.5 text-[10.5px] text-white/30">
             {statementSummary.count} bank statements verified
             {statementSummary.first && statementSummary.last
               ? ` · ${dayLabel(statementSummary.first)} → ${dayLabel(statementSummary.last)}`
-              : ''}{' '}
-            · statements win for the dates they cover
+              : ''}
+            <InfoTip text="Where a bank statement covers a date, the statement's rows are the record." />
           </p>
         )}
       </Card>
@@ -355,9 +355,9 @@ export function Overview({
                   : `${moneyInt(Math.abs(monthlyIncome - analysis.net), currency)} over`}
               </span>
             </div>
-            <p className="mt-1.5 text-[10.5px] leading-relaxed text-white/30">
-              {percent(Math.min(analysis.net / monthlyIncome, 1))} of that income is net spend. The figure is exactly
-              what you typed in Settings — it is not read from the bank.
+            <p className="mt-1.5 flex items-center gap-1.5 text-[10.5px] text-white/30">
+              {percent(Math.min(analysis.net / monthlyIncome, 1))} of income is net spend
+              <InfoTip text="The income figure is exactly what you typed in Settings. It is not read from the bank and never changes a total." />
             </p>
           </div>
         )}

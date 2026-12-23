@@ -8,7 +8,7 @@ import { CATEGORY_BY_ID } from '../lib/catalog';
 import { compact, dayLabel, money, moneyInt, monthLabel, percent } from '../lib/format';
 import { shiftMonth } from '../lib/analytics';
 import { info as logInfo } from '../lib/logger';
-import { Card, Dot, Empty } from './ui';
+import { Card, Dot, Empty, InfoTip } from './ui';
 import { Columns } from './Charts';
 
 type Sort = 'newest' | 'oldest' | 'spent';
@@ -550,10 +550,10 @@ export function MonthlySheet({
         )}
       </Card>
 
-      <p className="flex items-start gap-2 px-1 text-[11px] leading-relaxed text-white/25">
-        <Table2 size={13} className="mt-0.5 shrink-0" />
-        A statement wins for the dates it covers, so these months are the bank's own rows. A month with no
-        statement is the sheet's rows only.
+      <p className="flex items-center gap-2 px-1 text-[11px] text-white/25">
+        <Table2 size={13} className="shrink-0" />
+        Statement rows win for the dates they cover.
+        <InfoTip text="A month covered by a statement uses the bank's own rows. A month with no statement uses the sheet rows only." />
       </p>
     </div>
   );

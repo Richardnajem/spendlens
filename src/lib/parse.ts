@@ -12,12 +12,19 @@ const DATE_RE = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2
  * A card bill payment ("TRANSFER PAYMENT RECEIVED") is not matched here.
  */
 const TRANSFER_RE =
-  /\b(?:TRANSFER(?:RED)?\b.{0,60}?\bTO\b|TRANSFER\s+FROM\b|BANK TRANSFER|IB TRANSFER|MOBILE TRANSFER|FUND TRANSFER|MONEY TRANSFER|WALLET TOP ?UP|TOP ?UP (?:TO|CAREEM)|CAREEM (?:WALLET|TOP ?UP)|CASH BY ?OUT|BALANCE TRANSFER|SENT\s+(?:MONEY\s+)?.{0,40}?\bTO\b|PAYMENT SENT TO)\b/i;
+  /\b(?:TRANSFER(?:RED)?\b.{0,60}?\bTO\b|TRANSFER\s+FROM\b|BANK TRANSFER|IB TRANSFER|MOBILE TRANSFER|FUND TRANSFER|MONEY TRANSFER|WALLET TOP ?UP|WALLET\s+(?:TRANSFER|RELOAD)|TOP ?UP (?:TO|CAREEM|WALLET)|CAREEM\s+(?:PAY|WALLET|TOP ?UP)|BOTIM|PAYBY|STC\s*PAY|E&\s*MONEY|CASH BY ?OUT|BALANCE TRANSFER|SENT\s+(?:MONEY\s+)?.{0,40}?\bTO\b|PAYMENT SENT TO)\b/i;
+
+/** A bank notice that asks for authorisation: money has not moved yet. */
+const CONFIRM_NOTICE_RE = /needs your confirmation|to authorize\.?$|to authorise\.?$|awaiting (?:your )?authori[sz]ation/i;
 
 const PAYMENT_TEXT_RE = /PAYMENT RECEIVED|THANK YOU FOR YOUR PAYMENT|PAYMENT THANK/i;
 
 export function isTransferText(text: string): boolean {
   return TRANSFER_RE.test(String(text || ''));
+}
+
+export function isConfirmNotice(text: string): boolean {
+  return CONFIRM_NOTICE_RE.test(String(text || ''));
 }
 
 /** Words that stay uppercase in a merchant name. */
@@ -84,6 +91,7 @@ function merchantCore(raw: string): string {
 export function merchantName(raw: string): string {
   const core = merchantCore(raw);
   if (!core) return 'Unlabelled';
+  if (/^CAREEM\s+PAY\b/i.test(core)) return 'Careem Pay';
   const brand = BRANDS[core.toUpperCase()];
   if (brand) return brand;
   return core
@@ -101,6 +109,7 @@ export function merchantName(raw: string): string {
 export function merchantKey(raw: string): string {
   const core = merchantCore(raw);
   if (!core) return 'UNLABELLED';
+  if (/^CAREEM\s+PAY\b/i.test(core)) return 'CAREEM PAY';
   return core
     .toUpperCase()
     .replace(/[^A-Z0-9 ]+/g, ' ')
@@ -183,6 +192,10 @@ export function parseLedger(csv: string): ParsedLedger {
     const minute = match[5] ? Number(match[5]) : 0;
     const raw = (cells[1] ?? '').trim();
     const isDeclined = /was declined/i.test(raw);
+    if (isConfirmNotice(raw) && !isDeclined) {
+      skipped += 1;
+      return;
+    }
 
     if (!raw) unlabelled += 1;
     if (isDeclined) declined += 1;
@@ -308,7 +321,7 @@ export function parseSpendsTab(csv: string): ParsedLedger {
     const status = (cells[3] ?? '').trim();
     const amount = parseAmount(cells[2] ?? '') ?? 0;
     const isDeclined = /reject|declin|fail|insufficient|exceed/i.test(status);
-    const isNotAPayment = /otp|verification|one time password|non-payment/i.test(status);
+    const isNotAPayment = /otp|verification|one time password|non-payment/i.test(status) || isConfirmNotice(cells[1] ?? '');
 
     // An OTP or a notice moved no money: counted, not a row.
     if (isNotAPayment) {

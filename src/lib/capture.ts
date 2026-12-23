@@ -1,4 +1,4 @@
-import { isTransferText } from './parse';
+import { isConfirmNotice, isTransferText } from './parse';
 import type { CapturedTxn, TxnKind } from './types';
 
 export interface CaptureDraft {
@@ -86,6 +86,9 @@ function findMerchant(text: string): string {
 export function parseCapture(text: string, now = new Date()): CaptureDraft | null {
   const clean = text.replace(/\s+/g, ' ').trim();
   if (!clean) return null;
+  /* A confirmation request is not a payment yet: the bank asks you to
+   * authorize it, so no money has moved. */
+  if (isConfirmNotice(clean) && !/declined|failed|rejected|insufficient/i.test(clean)) return null;
   const amount = findAmount(clean);
   if (amount === null) return null;
 

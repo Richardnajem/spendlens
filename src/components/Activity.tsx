@@ -7,7 +7,7 @@ import { CATEGORIES, CATEGORY_BY_ID, categoryColor } from '../lib/catalog';
 import { categoryOf } from '../lib/parse';
 import { dayLabel, dayLabelFull, money, moneyInt, weekdayName } from '../lib/format';
 import { info as logInfo } from '../lib/logger';
-import { Card, Dot, Empty } from './ui';
+import { Card, Dot, Empty, InfoTip } from './ui';
 
 type Sort = 'newest' | 'oldest' | 'largest' | 'smallest';
 type KindFilter = 'spent' | 'refund' | 'payment' | 'transfer' | 'all';
@@ -330,10 +330,9 @@ export function Activity({
         )}
       </Card>
 
-      <p className="px-1 text-[11px] leading-relaxed text-white/25">
-        {analysis.firstDay
-          ? `${spanLabel(analysis)} · statements, sheet and captures combined.`
-          : 'No dated rows on this tab.'}
+      <p className="flex items-center gap-1.5 px-1 text-[11px] text-white/25">
+        {analysis.firstDay ? spanLabel(analysis) : 'No dated rows on this tab.'}
+        {analysis.firstDay && <InfoTip text="Statements, sheet rows and captures are combined. Transfers and declined attempts are shown but not counted as spending." />}
       </p>
     </div>
   );

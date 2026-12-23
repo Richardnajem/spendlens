@@ -20,7 +20,7 @@ import type { CashSpend } from '../lib/types';
 import type { Txn } from '../lib/types';
 import { dayLabel, money, moneyInt, percent, relativeTime } from '../lib/format';
 import { info as logInfo } from '../lib/logger';
-import { Card, Dot, Empty } from './ui';
+import { Card, Dot, Empty, InfoTip } from './ui';
 import { Columns } from './Charts';
 import { ReceiptSheet } from './ReceiptSheet';
 
@@ -967,10 +967,9 @@ export function PricingView({
         )}
       </Card>
 
-      <p className="px-1 text-[11px] leading-relaxed text-white/25">
-        Prices come from the “{pricing.tab}” tab and from receipts you scan and confirm; the app never types a price
-        itself. An item's usual price is the median of its recorded purchases, with the lowest–highest and count beside
-        it, and a single purchase is shown as one observation. A price you overwrite in the basket is marked as yours.
+      <p className="flex items-center gap-1.5 px-1 text-[11px] text-white/25">
+        Prices come from the “{pricing.tab}” tab and confirmed receipts.
+        <InfoTip text="The app never types a price itself. An item's usual price is the median of its recorded purchases, with the lowest–highest and count beside it; a single purchase is shown as one observation. A price you overwrite in the basket is marked as yours." />
       </p>
 
       {receiptOpen && (

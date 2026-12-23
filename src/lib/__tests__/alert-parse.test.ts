@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseLedger, parseSpendsTab } from '../parse';
+import { parseCapture } from '../capture';
 
 /** The header + rows the Gmail Apps Script appends to the New_Spends tab. */
 const CSV = [
@@ -125,5 +126,30 @@ describe('the ledger tab', () => {
     );
     expect(parsed.stats.rows).toBe(2);
     expect(parsed.stats.skipped).toBe(1);
+  });
+});
+
+describe('ENBD Careem Pay and confirmation alerts', () => {
+  it('reads CAREEM PAY TO RICHARD as a transfer, not spending', () => {
+    const csv = [
+      'Date,Source / Message,Amount,Status / Notes',
+      '"14/12/2026, 9:01","CAREEM PAY TO RICHARD. Your current balance is AED 8,470.22.",2800,Approved Payment',
+    ].join('\n');
+    const [txn] = parseSpendsTab(csv).transactions;
+    expect(txn.kind).toBe('transfer');
+    expect(txn.merchant).toBe('Careem Pay');
+    expect(txn.key).toBe('CAREEM PAY');
+  });
+
+  it('skips a card confirmation notice: money has not moved yet', () => {
+    const csv = [
+      'Date,Source / Message,Amount,Status / Notes',
+      '"14/12/2026, 9:01","A payment on your card needs your confirmation. Please log in to your ENBD X app and navigate to the Activities section to authorize.",0,Other / Non-Payment',
+      '"14/12/2026, 9:01","CAREEM PAY TO RICHARD. Your current balance is AED 8,470.22.",2800,Approved Payment',
+    ].join('\n');
+    const parsed = parseSpendsTab(csv);
+    expect(parsed.transactions).toHaveLength(1);
+    expect(parsed.stats.skipped).toBe(1);
+    expect(parseCapture('A payment of AED 500.00 on your card needs your confirmation. Please log in to your ENBD X app to authorize.')).toBeNull();
   });
 });

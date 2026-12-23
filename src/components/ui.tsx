@@ -1,4 +1,33 @@
-import type { CSSProperties, ReactNode } from 'react';
+import { useState, type CSSProperties, type ReactNode } from 'react';
+
+/** A small i button that shows an explanation only when asked. */
+export function InfoTip({ text, className = '' }: { text: string; className?: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span className={`inline-flex flex-col items-start ${className}`}>
+      <button
+        type="button"
+        onClick={() => setOpen((value) => !value)}
+        aria-label="More information"
+        aria-expanded={open}
+        title={text}
+        className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border text-[9px] font-semibold leading-none transition ${
+          open ? 'border-white/35 text-white/80' : 'border-white/15 text-white/40 hover:border-white/30 hover:text-white/75'
+        }`}
+      >
+        i
+      </button>
+      {open && (
+        <span
+          role="tooltip"
+          className="mt-1.5 block w-64 max-w-[min(18rem,75vw)] rounded-xl border border-white/10 bg-[#12141a] px-3 py-2 text-[11.5px] leading-snug text-white/60"
+        >
+          {text}
+        </span>
+      )}
+    </span>
+  );
+}
 
 export function Card({
   children,
@@ -18,16 +47,33 @@ export function Card({
   tint?: boolean;
 }) {
   const style: CSSProperties = delay ? { animationDelay: `${delay}ms` } : {};
+  const [showHint, setShowHint] = useState(false);
   return (
     <section className={`glass rise ${tint ? 'glass-tint' : ''} ${className}`} style={style}>
       {(title || action) && (
         <header className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2 px-5 pt-5">
-          <div className="min-w-0 flex-1 basis-[min(100%,12rem)]">
+          <div className="flex min-w-0 flex-1 basis-[min(100%,12rem)] items-center gap-1.5">
             {title && <h2 className="eyebrow">{title}</h2>}
-            {hint && <p className="mt-1.5 text-[13px] leading-snug text-white/45">{hint}</p>}
+            {hint && (
+              <button
+                type="button"
+                onClick={() => setShowHint((value) => !value)}
+                aria-label={`About ${title || 'this card'}`}
+                aria-expanded={showHint}
+                title={hint}
+                className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border text-[9px] font-semibold leading-none transition ${
+                  showHint ? 'border-white/35 text-white/80' : 'border-white/15 text-white/40 hover:border-white/30 hover:text-white/75'
+                }`}
+              >
+                i
+              </button>
+            )}
           </div>
           {action && <div className="flex max-w-full flex-wrap items-center gap-2">{action}</div>}
         </header>
+      )}
+      {hint && showHint && (
+        <p className="px-5 pt-2 text-[11.5px] leading-snug text-white/50">{hint}</p>
       )}
       <div className="px-5 pb-5 pt-4">{children}</div>
     </section>
